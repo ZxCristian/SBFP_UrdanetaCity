@@ -1,0 +1,13 @@
+node_modules/
+
+dist/
+*.tsbuildinfo
+
+.project_id
+.github_repo
+.env
+.env.*
+.vercel/
+.grok/preview.log
+.grok/preview.pid
+.grok/status
