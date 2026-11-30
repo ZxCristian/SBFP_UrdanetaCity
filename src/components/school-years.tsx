@@ -9,7 +9,7 @@
  * counts. Archived years older than the five-year retention window are removed
  * automatically when a new year starts.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   fetchArchivedSchoolRecords,
   fetchSchoolYearArchive,
@@ -162,6 +162,232 @@ function Pill({ label, color }: { label: string; color: string }) {
   );
 }
 
+/**
+ * One school's learners, opened from the archive table.
+ *
+ * A modal instead of a table that expanded below the fold: the list is read on
+ * its own, scrolls inside the dialog, and never grows the page. It shows every
+ * feeding period for the school, so "View learners" always means all of that
+ * school's learners for the year.
+ */
+function LearnersDialog({
+  t,
+  school,
+  sy,
+  rows,
+  loading,
+  error,
+  onClose,
+}: {
+  t: TC;
+  school: School;
+  sy: string;
+  rows: Student[];
+  loading: boolean;
+  error: string;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const learnerCount = useMemo(
+    () =>
+      // Same identity the archived stats use: name + birth date + sex.
+      new Set(rows.map((row) => `${row.name}|${row.dateOfBirth}|${row.sex}`)).size,
+    [rows],
+  );
+
+  useEffect(() => {
+    openerRef.current = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = cardRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable || focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      openerRef.current?.focus?.();
+    };
+  }, []);
+
+  const th: CSSProperties = {
+    position: "sticky",
+    top: 0,
+    zIndex: 1,
+    background: t.surfaceDeep,
+    borderBottom: `1px solid ${t.border}`,
+    padding: "9px 12px",
+  };
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 70,
+        display: "grid",
+        placeItems: "center",
+        padding: 12,
+        background: "rgba(4, 8, 6, 0.68)",
+        backdropFilter: "blur(3px)",
+      }}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        style={{
+          width: "100%",
+          maxWidth: 1040,
+          maxHeight: "min(90dvh, 900px)",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+          background: t.surface,
+          border: `1px solid ${t.border}`,
+          borderRadius: 14,
+          boxShadow: "0 28px 80px rgba(0,0,0,0.5)",
+          fontFamily: font,
+          color: t.text,
+        }}
+      >
+        <header
+          className="flex items-start gap-3 px-4 sm:px-5 py-4"
+          style={{ borderBottom: `1px solid ${t.border}`, flexShrink: 0 }}
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              width: 34,
+              height: 34,
+              flex: "none",
+              display: "grid",
+              placeItems: "center",
+              borderRadius: 7,
+              background: t.accentBg,
+              color: t.accent,
+              fontSize: 16,
+              fontWeight: 700,
+              fontFamily: mono,
+            }}
+          >
+            {loading ? "…" : learnerCount.toLocaleString()}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[9px] tracking-widest uppercase" style={{ color: t.accent }}>
+              Learners · SY {formatSchoolYear(sy)}
+            </div>
+            <h2 id={titleId} className="text-base font-semibold mt-0.5" style={{ color: t.text }}>
+              {school.name}
+            </h2>
+            <p id={descriptionId} className="text-[11px] mt-1" style={{ color: t.dim }}>
+              {loading
+                ? `Loading ${school.name}'s learners…`
+                : `${learnerCount.toLocaleString()} learner${learnerCount === 1 ? "" : "s"} · ${rows.length.toLocaleString()} period record${rows.length === 1 ? "" : "s"} · all feeding periods`}
+            </p>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            aria-label="Close learners"
+            onClick={onClose}
+            className="text-sm px-2 py-1 rounded-sm cursor-pointer"
+            style={{ color: t.dim, background: "transparent", border: "none" }}
+          >
+            ✕
+          </button>
+        </header>
+
+        <div className="overflow-auto" style={{ flex: "1 1 auto", minHeight: 0 }}>
+          {error ? (
+            <div className="p-5">
+              <div
+                className="p-4"
+                style={{ border: `1px solid ${t.danger}40`, background: t.danger + "14" }}
+              >
+                <p className="text-xs leading-relaxed" style={{ color: t.danger }}>{error}</p>
+              </div>
+            </div>
+          ) : loading ? (
+            <p className="p-8 text-center text-xs" style={{ color: t.dim }}>
+              Loading {school.name}&apos;s learners…
+            </p>
+          ) : rows.length === 0 ? (
+            <p className="p-8 text-center text-xs" style={{ color: t.dim }}>
+              No learner records were encoded for this school this year.
+            </p>
+          ) : (
+            <div>
+              <table className="w-full text-xs min-w-[680px]">
+                <thead>
+                  <tr>
+                    {["Learner", "Grade", "Sex", "Period", "BMI", "HFA", "Status"].map((h) => (
+                      <th
+                        key={h}
+                        className={`text-[8px] tracking-widest uppercase ${h === "Learner" ? "text-left" : "text-center"}`}
+                        style={{ ...th, color: t.dim }}
+                        scope="col"
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.id} style={{ borderBottom: `1px solid ${t.surfaceDeep}` }}>
+                      <td className="px-3 py-2" style={{ color: t.text }}>{r.name || "—"}</td>
+                      <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.gradeLevel || "—"}</td>
+                      <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.sex || "—"}</td>
+                      <td className="px-3 py-2 text-center" style={{ color: t.period[r.period] ?? t.sub }}>{r.period}</td>
+                      <td className="px-3 py-2 text-center" style={{ fontFamily: mono, color: t.sub }}>{r.bmi || "—"}</td>
+                      <td className="px-3 py-2 text-center" style={{ fontFamily: mono, color: t.sub }}>{r.hfaStatus || "—"}</td>
+                      <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.nutritionalStatus || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function SchoolYears({
   theme: t,
   schools,
@@ -183,6 +409,7 @@ export default function SchoolYears({
   /** The focused school's rows, fetched on demand — never the whole district. */
   const [focusRecords, setFocusRecords] = useState<Student[]>([]);
   const [focusLoading, setFocusLoading] = useState(false);
+  const [focusError, setFocusError] = useState("");
   const recordsCache = useRef(new Map<string, Student[]>());
   const [showStart, setShowStart] = useState(false);
   const [nextSy, setNextSy] = useState(() => nextSchoolYear(activeSy));
@@ -215,6 +442,7 @@ export default function SchoolYears({
     setArchive(null);
     setSchoolFocus(null);
     setFocusRecords([]);
+    setFocusError("");
     recordsCache.current.clear();
     setPeriod("All");
     setError("");
@@ -245,17 +473,19 @@ export default function SchoolYears({
     if (!openSy || !schoolFocus) {
       setFocusRecords([]);
       setFocusLoading(false);
+      setFocusError("");
       return;
     }
     let cancelled = false;
     setFocusLoading(true);
+    setFocusError("");
     setFocusRecords([]);
     void recordsFor(openSy, schoolFocus)
       .then((rows) => {
         if (!cancelled) setFocusRecords(rows);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "That school's rows could not be loaded.");
+        if (!cancelled) setFocusError(err instanceof Error ? err.message : "That school's rows could not be loaded.");
       })
       .finally(() => {
         if (!cancelled) setFocusLoading(false);
@@ -322,17 +552,18 @@ export default function SchoolYears({
       .sort((a, b) => b.learners - a.learners || a.school.name.localeCompare(b.school.name));
   }, [archive, schools]);
 
+  /** Every period for the focused school, so the popup lists all its learners. */
   const learnerRows = useMemo(() => {
     if (!archive || !schoolFocus) return [];
-    return focusRecords
-      .filter((r) => period === "All" || r.period === period)
-      .sort(
-        (a, b) =>
-          a.gradeLevel.localeCompare(b.gradeLevel) ||
-          a.name.localeCompare(b.name) ||
-          a.period.localeCompare(b.period),
-      );
-  }, [archive, focusRecords, schoolFocus, period]);
+    return [...focusRecords].sort(
+      (a, b) =>
+        a.gradeLevel.localeCompare(b.gradeLevel) ||
+        a.name.localeCompare(b.name) ||
+        a.period.localeCompare(b.period),
+    );
+  }, [archive, focusRecords, schoolFocus]);
+
+  const focusedSchool = schoolFocus ? schools.find((s) => s.id === schoolFocus) ?? null : null;
 
   const formInfo = (schoolId: string) => {
     if (!archive) return null;
@@ -741,11 +972,12 @@ export default function SchoolYears({
                           <td className="px-4 py-2.5">
                             <div className="flex items-center justify-end gap-2">
                               <button
-                                onClick={() => setSchoolFocus(schoolFocus === row.school.id ? null : row.school.id)}
+                                onClick={() => setSchoolFocus(row.school.id)}
                                 className="px-2.5 py-1 text-[10px] rounded-sm cursor-pointer border"
                                 style={{ color: t.text, borderColor: t.border, background: t.surface2 }}
+                                title={`Open ${row.school.name}'s learners`}
                               >
-                                {schoolFocus === row.school.id ? "Hide learners" : "View learners"}
+                                View learners
                               </button>
                               <button
                                 onClick={() => void exportForm1(row.school.id)}
@@ -782,63 +1014,6 @@ export default function SchoolYears({
                 </div>
               )}
 
-              {schoolFocus && (
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div>
-                      <div className="text-[9px] tracking-widest uppercase" style={{ color: t.dim }}>
-                        Archived learners
-                      </div>
-                      <div className="text-sm mt-1" style={{ color: t.text }}>
-                        {schoolName(schoolFocus)} · {learnerRows.length} {period === "All" ? "period " : ""}records
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setSchoolFocus(null)}
-                      className="text-[11px] cursor-pointer"
-                      style={{ color: t.dim }}
-                    >
-                      ✕ hide
-                    </button>
-                  </div>
-                  {focusLoading ? (
-                    <p className="text-xs" style={{ color: t.dim }}>Loading {schoolName(schoolFocus)}'s learners…</p>
-                  ) : learnerRows.length === 0 ? (
-                    <p className="text-xs" style={{ color: t.dim }}>No records in this period.</p>
-                  ) : (
-                    <div className="overflow-x-auto max-h-96 overflow-y-auto" style={{ border: `1px solid ${t.border}` }}>
-                      <table className="w-full text-xs min-w-[640px]">
-                        <thead>
-                          <tr style={{ borderBottom: `1px solid ${t.border}`, background: t.surfaceDeep }}>
-                            {["Learner", "Grade", "Sex", "Period", "BMI", "HFA", "Status"].map((h) => (
-                              <th
-                                key={h}
-                                className={`px-3 py-2 text-[8px] tracking-widest uppercase ${h === "Learner" ? "text-left" : "text-center"}`}
-                                style={{ color: t.dim }}
-                              >
-                                {h}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {learnerRows.map((r) => (
-                            <tr key={r.id} style={{ borderBottom: `1px solid ${t.surfaceDeep}` }}>
-                              <td className="px-3 py-2" style={{ color: t.text }}>{r.name || "—"}</td>
-                              <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.gradeLevel || "—"}</td>
-                              <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.sex || "—"}</td>
-                              <td className="px-3 py-2 text-center" style={{ color: t.period[r.period] ?? t.sub }}>{r.period}</td>
-                              <td className="px-3 py-2 text-center" style={{ fontFamily: mono, color: t.sub }}>{r.bmi || "—"}</td>
-                              <td className="px-3 py-2 text-center" style={{ fontFamily: mono, color: t.sub }}>{r.hfaStatus || "—"}</td>
-                              <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.nutritionalStatus || "—"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              )}
 
               <div>
                 <div className="text-[9px] tracking-widest uppercase mb-3" style={{ color: t.dim }}>
@@ -881,6 +1056,18 @@ export default function SchoolYears({
             </>
           )}
         </div>
+      )}
+
+      {focusedSchool && (
+        <LearnersDialog
+          t={t}
+          school={focusedSchool}
+          sy={openSy ?? activeSy}
+          rows={learnerRows}
+          loading={focusLoading}
+          error={focusError}
+          onClose={() => setSchoolFocus(null)}
+        />
       )}
     </div>
   );
