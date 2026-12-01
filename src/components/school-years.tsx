@@ -162,13 +162,41 @@ function Pill({ label, color }: { label: string; color: string }) {
   );
 }
 
+function FilterButton({
+  label,
+  active,
+  onClick,
+  t,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  t: TC;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className="px-2.5 py-1 text-[10px] rounded-sm cursor-pointer border transition-colors"
+      style={
+        active
+          ? { background: t.accentBg, color: t.accent, borderColor: t.accent + "40" }
+          : { background: t.surface, color: t.dim, borderColor: t.border }
+      }
+    >
+      {label}
+    </button>
+  );
+}
+
 /**
  * One school's learners, opened from the archive table.
  *
  * A modal instead of a table that expanded below the fold: the list is read on
  * its own, scrolls inside the dialog, and never grows the page. It shows every
- * feeding period for the school, so "View learners" always means all of that
- * school's learners for the year.
+ * feeding period and learner type for the school by default, with filters for
+ * the SPED center's two cohorts.
  */
 function LearnersDialog({
   t,
@@ -194,13 +222,38 @@ function LearnersDialog({
   const openerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const [periodFilter, setPeriodFilter] = useState<Period | "All">("All");
+  const [cohortFilter, setCohortFilter] = useState<"All" | "SPED" | "Regular">("All");
+  /** Only Urdaneta I Central School (the SPED center) encodes a SPED cohort. */
+  const hasCohortFilter = isSpedSchool(school);
+
+  const filteredRows = useMemo(
+    () =>
+      rows.filter((row) => {
+        if (periodFilter !== "All" && row.period !== periodFilter) return false;
+        if (!hasCohortFilter || cohortFilter === "All") return true;
+        const isSped = row.gradeLevel.startsWith("SPED");
+        return cohortFilter === "SPED" ? isSped : !isSped;
+      }),
+    [rows, periodFilter, cohortFilter, hasCohortFilter],
+  );
 
   const learnerCount = useMemo(
     () =>
       // Same identity the archived stats use: name + birth date + sex.
-      new Set(rows.map((row) => `${row.name}|${row.dateOfBirth}|${row.sex}`)).size,
-    [rows],
+      new Set(filteredRows.map((row) => `${row.name}|${row.dateOfBirth}|${row.sex}`)).size,
+    [filteredRows],
   );
+
+  const filterLabel = [
+    periodFilter === "All" ? "all feeding periods" : periodFilter,
+    ...(hasCohortFilter && cohortFilter !== "All" ? [cohortFilter] : []),
+  ].join(" · ");
+
+  const resetFilters = () => {
+    setPeriodFilter("All");
+    setCohortFilter("All");
+  };
 
   useEffect(() => {
     openerRef.current = document.activeElement as HTMLElement | null;
@@ -316,7 +369,7 @@ function LearnersDialog({
             <p id={descriptionId} className="text-[11px] mt-1" style={{ color: t.dim }}>
               {loading
                 ? `Loading ${school.name}'s learners…`
-                : `${learnerCount.toLocaleString()} learner${learnerCount === 1 ? "" : "s"} · ${rows.length.toLocaleString()} period record${rows.length === 1 ? "" : "s"} · all feeding periods`}
+                : `${learnerCount.toLocaleString()} learner${learnerCount === 1 ? "" : "s"} · ${filteredRows.length.toLocaleString()} period record${filteredRows.length === 1 ? "" : "s"} · ${filterLabel}`}
             </p>
           </div>
           <button
@@ -330,6 +383,42 @@ function LearnersDialog({
             ✕
           </button>
         </header>
+
+        <div
+          className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 sm:px-5 py-3"
+          style={{ borderBottom: `1px solid ${t.border}`, flexShrink: 0 }}
+        >
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[9px] tracking-widest uppercase mr-1" style={{ color: t.dim }}>
+              Period
+            </span>
+            {(["All", "Baseline", "Midline", "Endline"] as const).map((p) => (
+              <FilterButton
+                key={p}
+                label={p}
+                active={periodFilter === p}
+                onClick={() => setPeriodFilter(p)}
+                t={t}
+              />
+            ))}
+          </div>
+          {hasCohortFilter && (
+            <div className="flex items-center gap-1.5 flex-wrap sm:ml-auto">
+              <span className="text-[9px] tracking-widest uppercase mr-1" style={{ color: t.dim }}>
+                Learner type
+              </span>
+              {(["All", "SPED", "Regular"] as const).map((c) => (
+                <FilterButton
+                  key={c}
+                  label={c}
+                  active={cohortFilter === c}
+                  onClick={() => setCohortFilter(c)}
+                  t={t}
+                />
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="overflow-auto" style={{ flex: "1 1 auto", minHeight: 0 }}>
           {error ? (
@@ -349,6 +438,20 @@ function LearnersDialog({
             <p className="p-8 text-center text-xs" style={{ color: t.dim }}>
               No learner records were encoded for this school this year.
             </p>
+          ) : filteredRows.length === 0 ? (
+            <div className="p-8 text-center">
+              <p className="text-xs" style={{ color: t.dim }}>
+                No learners match this filter.
+              </p>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="mt-3 px-3 py-1.5 text-[10px] rounded-sm cursor-pointer border"
+                style={{ color: t.accent, borderColor: t.accent + "40", background: t.accentBg }}
+              >
+                Show all learners
+              </button>
+            </div>
           ) : (
             <div>
               <table className="w-full text-xs min-w-[680px]">
@@ -367,7 +470,7 @@ function LearnersDialog({
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r) => (
+                  {filteredRows.map((r) => (
                     <tr key={r.id} style={{ borderBottom: `1px solid ${t.surfaceDeep}` }}>
                       <td className="px-3 py-2" style={{ color: t.text }}>{r.name || "—"}</td>
                       <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.gradeLevel || "—"}</td>
