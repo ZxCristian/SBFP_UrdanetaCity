@@ -1047,6 +1047,7 @@ interface RecordDbRow {
   name: string;
   sex: string;
   grade_level: string;
+  section: string;
   date_of_birth: string;
   date_of_weighing: string;
   age_years: string;
@@ -1067,7 +1068,7 @@ interface RecordDbRow {
 }
 
 const RECORD_COLUMNS = `
-  id, school_id, period, sy, name, sex, grade_level, date_of_birth, date_of_weighing,
+  id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
   age_years, age_months, weight, height, bmi, bmi_status, hfa_status, nutritional_status,
   classification_of_beneficiary, pregnant, has_young_children, dewormed,
   parent_consent_milk, four_ps, sbfp_previous_years
@@ -1087,6 +1088,7 @@ function toStudent(row: RecordDbRow): Student {
     name: row.name,
     sex: row.sex as Student["sex"],
     gradeLevel: row.grade_level as Student["gradeLevel"],
+    section: row.section ?? "",
     dateOfBirth: row.date_of_birth,
     dateOfWeighing: row.date_of_weighing,
     ageYears: row.age_years,
@@ -1140,6 +1142,7 @@ function sanitizeRecord(record: RecordInput): RecordInput {
     name: text(record.name, 120),
     sex: text(record.sex, 1) as RecordInput["sex"],
     gradeLevel: text(record.gradeLevel, 40) as RecordInput["gradeLevel"],
+    section: text(record.section, 40),
     dateOfBirth: text(record.dateOfBirth, 10),
     dateOfWeighing: text(record.dateOfWeighing, 10),
     ageYears: text(record.ageYears, 3),
@@ -1179,13 +1182,13 @@ export async function upsertRecord(
   const activeSy = await getActiveSchoolYear(sql);
   await sql`
     insert into sbfp_records (
-      id, school_id, period, sy, name, sex, grade_level, date_of_birth, date_of_weighing,
+      id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
       age_years, age_months, weight, height, bmi, bmi_status, hfa_status, nutritional_status,
       classification_of_beneficiary, pregnant, has_young_children, dewormed,
       parent_consent_milk, four_ps, sbfp_previous_years, encoded_by, created_at, updated_at)
     values (
       ${clean.id}, ${schoolId}, ${clean.period}, ${activeSy}, ${clean.name}, ${clean.sex},
-      ${clean.gradeLevel}, ${clean.dateOfBirth}, ${clean.dateOfWeighing}, ${clean.ageYears},
+      ${clean.gradeLevel}, ${clean.section}, ${clean.dateOfBirth}, ${clean.dateOfWeighing}, ${clean.ageYears},
       ${clean.ageMonths}, ${clean.weight}, ${clean.height}, ${clean.bmi},
       ${clean.bmiStatus}, ${clean.hfaStatus}, ${clean.nutritionalStatus},
       ${clean.classificationOfBeneficiary}, ${pregnant}, ${clean.hasYoungChildren},
@@ -1198,6 +1201,7 @@ export async function upsertRecord(
       name = excluded.name,
       sex = excluded.sex,
       grade_level = excluded.grade_level,
+      section = excluded.section,
       date_of_birth = excluded.date_of_birth,
       date_of_weighing = excluded.date_of_weighing,
       age_years = excluded.age_years,
@@ -1264,6 +1268,7 @@ export async function upsertRecords(
       name: clean.name,
       sex: clean.sex,
       grade_level: clean.gradeLevel,
+      section: clean.section,
       date_of_birth: clean.dateOfBirth,
       date_of_weighing: clean.dateOfWeighing,
       age_years: clean.ageYears,
@@ -1287,17 +1292,17 @@ export async function upsertRecords(
   const activeSy = await getActiveSchoolYear(sql);
   const saved = await sql<{ id: string }>`
     insert into sbfp_records (
-      id, school_id, period, sy, name, sex, grade_level, date_of_birth, date_of_weighing,
+      id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
       age_years, age_months, weight, height, bmi, bmi_status, hfa_status, nutritional_status,
       classification_of_beneficiary, pregnant, has_young_children, dewormed,
       parent_consent_milk, four_ps, sbfp_previous_years, encoded_by, created_at, updated_at)
-    select x.id, ${schoolId}, x.period, ${activeSy}, x.name, x.sex, x.grade_level,
+    select x.id, ${schoolId}, x.period, ${activeSy}, x.name, x.sex, x.grade_level, x.section,
       x.date_of_birth, x.date_of_weighing, x.age_years, x.age_months, x.weight, x.height,
       x.bmi, x.bmi_status, x.hfa_status, x.nutritional_status,
       x.classification_of_beneficiary, x.pregnant, x.has_young_children, x.dewormed,
       x.parent_consent_milk, x.four_ps, x.sbfp_previous_years, ${encodedBy ?? null}, now(), now()
     from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as x(
-      id text, period text, name text, sex text, grade_level text, date_of_birth text,
+      id text, period text, name text, sex text, grade_level text, section text, date_of_birth text,
       date_of_weighing text, age_years text, age_months text, weight text, height text,
       bmi text, bmi_status text, hfa_status text, nutritional_status text,
       classification_of_beneficiary text, pregnant text, has_young_children text,
@@ -1308,6 +1313,7 @@ export async function upsertRecords(
       name = excluded.name,
       sex = excluded.sex,
       grade_level = excluded.grade_level,
+      section = excluded.section,
       date_of_birth = excluded.date_of_birth,
       date_of_weighing = excluded.date_of_weighing,
       age_years = excluded.age_years,

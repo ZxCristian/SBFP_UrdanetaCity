@@ -1154,22 +1154,31 @@ function AccountCard({ profile }: { profile: TeacherProfile }) {
             ? "Choose something only you know. If you forget it, contact the Technical Assistant of the School-Based Feeding Program for a new temporary one."
             : "You are still using the temporary password the Division Office gave you — replace it with your own."}
         </p>
+        {/* A real form, so the password manager and the browser's "save this
+            password?" prompt recognise the change instead of warning that these
+            fields are not contained in a form. */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
           {needsCurrent && (
             <Field text="Current password">
-              <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} style={control} />
+              <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} style={control} />
             </Field>
           )}
           <Field text="New password">
-            <input type="password" value={next} onChange={(e) => setNext(e.target.value)} style={control} />
+            <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} style={control} />
           </Field>
           <Field text="Repeat new password">
-            <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} style={control} />
+            <input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} style={control} />
           </Field>
         </div>
         {error && <p style={{ fontSize: 12.5, color: C.danger, marginTop: 12 }}>{error}</p>}
         <div className="flex items-center gap-3 mt-5 flex-wrap">
-          <Button onClick={submit} disabled={busy}>
+          <Button type="submit" disabled={busy}>
             {busy ? "Saving…" : "Change password"}
           </Button>
           {done && <span style={{ fontSize: 12, color: C.good, fontWeight: 600 }}>✓ Password changed — sign in again</span>}
@@ -1177,6 +1186,7 @@ function AccountCard({ profile }: { profile: TeacherProfile }) {
             Saving signs you out on every device, including this one.
           </span>
         </div>
+        </form>
       </div>
     </Card>
   );
@@ -1308,8 +1318,9 @@ function DataEntry({
     if (key === "hfaStatus") manualStatus.current.hfa = true;
     setForm(f => {
       const next = { ...f, [key]: value };
-      if (key === "dateOfBirth") {
-        const age = computeAge(value);
+      // The printed age belongs to the weighing date, so either date moves it.
+      if (key === "dateOfBirth" || key === "dateOfWeighing") {
+        const age = computeAge(next.dateOfBirth, next.dateOfWeighing);
         next.ageYears = age.years;
         next.ageMonths = age.months;
       }
@@ -1319,10 +1330,10 @@ function DataEntry({
       if (measuresChanged) next.bmi = calcBMI(weight, height);
       // The computed value (even an empty one) replaces the old status, so a
       // cleared weight or an out-of-range age cannot leave a stale "Normal".
-      if ((measuresChanged || key === "dateOfBirth" || key === "sex" || key === "ageYears") && !manualStatus.current.bmi) {
+      if ((measuresChanged || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears") && !manualStatus.current.bmi) {
         next.bmiStatus = classifyBMI(next.bmi || calcBMI(weight, height), next.ageYears, next.sex);
       }
-      if ((key === "height" || key === "dateOfBirth" || key === "sex" || key === "ageYears") && !manualStatus.current.hfa) {
+      if ((key === "height" || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears") && !manualStatus.current.hfa) {
         next.hfaStatus = classifyHFA(height, next.ageYears, next.sex);
       }
       next.nutritionalStatus = next.bmiStatus;
@@ -1484,6 +1495,9 @@ function DataEntry({
               <option value="">— Select —</option>
               {grades.map(g => <option key={g} value={g}>{g}</option>)}
             </select>
+          </Field>
+          <Field text="Section" hint="Optional — printed beside the grade on Form 1A.">
+            <input value={form.section} onChange={e => set("section", e.target.value)} placeholder="e.g. Rizal" style={control} />
           </Field>
           <Field text="Date of birth">
             <input type="date" value={form.dateOfBirth} onChange={e => set("dateOfBirth", e.target.value)} style={control} />
@@ -2225,12 +2239,12 @@ function SummaryTable({ school, onEntry }: { school: School; onEntry: () => void
       ...s,
       bmiStatus: s.bmiStatus || classifyBMI(
         s.bmi || calcBMI(s.weight, s.height),
-        s.ageYears || computeAge(s.dateOfBirth).years,
+        s.ageYears || computeAge(s.dateOfBirth, s.dateOfWeighing).years,
         s.sex,
       ),
       hfaStatus: s.hfaStatus || classifyHFA(
         s.height,
-        s.ageYears || computeAge(s.dateOfBirth).years,
+        s.ageYears || computeAge(s.dateOfBirth, s.dateOfWeighing).years,
         s.sex,
       ),
     })),

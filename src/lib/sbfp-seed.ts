@@ -335,6 +335,7 @@ function recordFor(
     name: learner.name,
     sex: learner.sex,
     gradeLevel: learner.gradeLevel,
+    section: "",
     dateOfBirth: learner.dateOfBirth,
     dateOfWeighing,
     ageYears: String(age.years),

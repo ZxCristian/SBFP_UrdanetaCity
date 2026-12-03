@@ -194,33 +194,42 @@ function SecurityCard({ t, email }: { t: TC; email: string }) {
       <div style={{ fontSize: 12, color: t.sub, marginBottom: 14 }}>
         Signed in as <span style={{ fontFamily: mono, color: t.text }}>{email || "—"}</span>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <label>
-          <span style={{ ...label, color: t.dim }}>Current password</span>
-          <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} style={input(t)} />
-        </label>
-        <label>
-          <span style={{ ...label, color: t.dim }}>New password</span>
-          <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} style={input(t)} />
-        </label>
-        <label>
-          <span style={{ ...label, color: t.dim }}>Repeat new password</span>
-          <input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} style={input(t)} />
-        </label>
-      </div>
-      {error && (
-        <p role="alert" style={{ fontSize: 12.5, color: t.danger, marginTop: 12 }}>{error}</p>
-      )}
-      <div className="flex items-center gap-3 mt-4 flex-wrap">
-        <Btn t={t} tone="accent" onClick={() => void submit()} disabled={busy || done}>
-          {busy ? "Saving…" : "Change password"}
-        </Btn>
-        <span style={{ fontSize: 11.5, color: done ? t.accent : t.dim }}>
-          {done
-            ? "Password changed. Every session was signed out — sign in again with the new password…"
-            : "Saving signs you out on every device, including this one."}
-        </span>
-      </div>
+      {/* A real form, so the browser and the password manager recognise the
+          change instead of warning that these password fields have no form. */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label>
+            <span style={{ ...label, color: t.dim }}>Current password</span>
+            <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} style={input(t)} />
+          </label>
+          <label>
+            <span style={{ ...label, color: t.dim }}>New password</span>
+            <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} style={input(t)} />
+          </label>
+          <label>
+            <span style={{ ...label, color: t.dim }}>Repeat new password</span>
+            <input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} style={input(t)} />
+          </label>
+        </div>
+        {error && (
+          <p role="alert" style={{ fontSize: 12.5, color: t.danger, marginTop: 12 }}>{error}</p>
+        )}
+        <div className="flex items-center gap-3 mt-4 flex-wrap">
+          <Btn t={t} tone="accent" type="submit" disabled={busy || done}>
+            {busy ? "Saving…" : "Change password"}
+          </Btn>
+          <span style={{ fontSize: 11.5, color: done ? t.accent : t.dim }}>
+            {done
+              ? "Password changed. Every session was signed out — sign in again with the new password…"
+              : "Saving signs you out on every device, including this one."}
+          </span>
+        </div>
+      </form>
     </Card>
   );
 }

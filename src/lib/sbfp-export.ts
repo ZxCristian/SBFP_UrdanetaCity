@@ -196,7 +196,8 @@ export async function buildSbfpWorkbook(
       i + 1,
       s.name || "",
       s.sex || "",
-      s.gradeLevel || "",
+      // One cell carries both, exactly as the printed Form 1A heads it.
+      s.gradeLevel ? (s.section ? `${s.gradeLevel} / ${s.section}` : s.gradeLevel) : "",
       formatDateMDY(s.dateOfBirth),
       formatDateMDY(s.dateOfWeighing),
       age,
@@ -538,28 +539,52 @@ export async function buildSummaryWorkbook(
   return (await workbook.xlsx.writeBuffer()) as unknown as ArrayBuffer;
 }
 
+/**
+ * One workbook download at a time, across the whole page.
+ *
+ * Export is a button in four places (both sites, Form 1A and Form 2) and the
+ * build takes a moment; a second click while the first was still running
+ * downloaded the same workbook twice (one 369 KB Form 2 arrived twice in QA).
+ * The buttons disable themselves, but a click can also arrive from a double
+ * tap, Enter, or a different tab of the console before the state reaches the
+ * DOM — so the guard lives here, in front of every caller, not in each button.
+ */
+let exportInFlight = false;
+
+async function singleFlight(job: () => Promise<void>): Promise<void> {
+  if (exportInFlight) return;
+  exportInFlight = true;
+  try {
+    await job();
+  } finally {
+    exportInFlight = false;
+  }
+}
+
 /** Build the Form 2 workbook and trigger a browser download of the .xlsx file. */
 export async function exportSummaryToExcel(input: SummaryExportInput) {
-  const [logoLeft, logoRight] = await Promise.all([
-    fetchLogoBase64("/deped-logo.png"),
-    fetchLogoBase64("/ok-sa-deped.png"),
-  ]);
-  const buffer = await buildSummaryWorkbook(input, logoLeft, logoRight);
-  const blob = new Blob([buffer], {
-    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  await singleFlight(async () => {
+    const [logoLeft, logoRight] = await Promise.all([
+      fetchLogoBase64("/deped-logo.png"),
+      fetchLogoBase64("/ok-sa-deped.png"),
+    ]);
+    const buffer = await buildSummaryWorkbook(input, logoLeft, logoRight);
+    const blob = new Blob([buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeName = printedSchoolName(input.school, input.cohort)
+      .replace(/[^\w\s-]/g, "")
+      .replace(/\s+/g, "_");
+    const safePeriod = input.period.replace(/\s+/g, "_");
+    a.href = url;
+    a.download = `SBFP_Form_2_${safeName}_${safePeriod}_SY${input.sy || currentSchoolYear()}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  const safeName = printedSchoolName(input.school, input.cohort)
-    .replace(/[^\w\s-]/g, "")
-    .replace(/\s+/g, "_");
-  const safePeriod = input.period.replace(/\s+/g, "_");
-  a.href = url;
-  a.download = `SBFP_Form_2_${safeName}_${safePeriod}_SY${input.sy || currentSchoolYear()}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 /**
@@ -591,21 +616,23 @@ export async function exportStudentsToExcel(
   sy = currentSchoolYear(),
   cohort?: string,
 ) {
-  const [logoLeft, logoRight] = await Promise.all([
-    fetchLogoBase64("/deped-logo.png"),
-    fetchLogoBase64("/ok-sa-deped.png"),
-  ]);
+  await singleFlight(async () => {
+    const [logoLeft, logoRight] = await Promise.all([
+      fetchLogoBase64("/deped-logo.png"),
+      fetchLogoBase64("/ok-sa-deped.png"),
+    ]);
 
-  const buffer = await buildSbfpWorkbook(school, rows, periodLabel, logoLeft, logoRight, sy, cohort);
-  const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  const safeName = printedSchoolName(school, cohort).replace(/[^\w\s-]/g, "").replace(/\s+/g, "_");
-  const safePeriod = periodLabel.replace(/\s+/g, "_");
-  a.href = url;
-  a.download = `SBFP_Form_1A_${safeName}_${safePeriod}_SY${sy}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+    const buffer = await buildSbfpWorkbook(school, rows, periodLabel, logoLeft, logoRight, sy, cohort);
+    const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeName = printedSchoolName(school, cohort).replace(/[^\w\s-]/g, "").replace(/\s+/g, "_");
+    const safePeriod = periodLabel.replace(/\s+/g, "_");
+    a.href = url;
+    a.download = `SBFP_Form_1A_${safeName}_${safePeriod}_SY${sy}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
 }

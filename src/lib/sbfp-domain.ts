@@ -88,6 +88,8 @@ export const FORM_DETAIL_FIELDS: [keyof SchoolFormDetails, string][] = [
 export interface Student {
   id: string; schoolId: string; period: Period; sy: string;
   name: string; sex: Sex|""; gradeLevel: GradeLevel|"";
+  /** The class section inside the grade (e.g. "Rizal"); optional. */
+  section: string;
   dateOfBirth: string; dateOfWeighing: string;
   ageYears: string; ageMonths: string;
   weight: string; height: string; bmi: string;
@@ -424,10 +426,21 @@ export function calcBMI(w: string, h: string): string {
   if (!wn || !hn || hn <= 0) return "";
   return (wn / (hn * hn)).toFixed(2);
 }
-export function computeAge(dob: string): { years: string; months: string } {
+/**
+ * A learner's age in whole years and whole months.
+ *
+ * `asOf` is the date the age is measured against — the date of weighing, not
+ * today, because that is the age the SBFP form prints: a learner weighed in
+ * July is still the age she was on that day even when the page is opened after
+ * her birthday. Falls back to today while no weighing date is recorded.
+ */
+export function computeAge(dob: string, asOf?: string): { years: string; months: string } {
   if (!dob) return { years:"", months:"" };
-  const birth = new Date(dob), today = new Date();
-  if (isNaN(birth.getTime()) || birth > today) return { years:"", months:"" };
+  // Date-only strings are read at local midnight, so a date of birth and "now"
+  // are compared on the same day boundary whatever the browser's timezone.
+  const atStart = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
+  const birth = atStart(dob), today = asOf ? atStart(asOf) : new Date();
+  if (isNaN(birth.getTime()) || isNaN(today.getTime()) || birth > today) return { years:"", months:"" };
   let years = today.getFullYear() - birth.getFullYear();
   let months = today.getMonth() - birth.getMonth();
   if (today.getDate() < birth.getDate()) months--;
@@ -460,11 +473,15 @@ export function classifyHFA(height: string, ageYears: string, sex: string): HFAS
 
 // ── Learner records ────────────────────────────────────────────────────────────
 export const EMPTY_STUDENT = (schoolId: string, period: Period|"" = "", sy = "2025-2026"): Omit<Student,"id"> => ({
-  schoolId, period: (period || "") as Period, sy, name:"", sex:"", gradeLevel: "",
+  schoolId, period: (period || "") as Period, sy, name:"", sex:"", gradeLevel: "", section: "",
   dateOfBirth:"", dateOfWeighing:"", ageYears:"", ageMonths:"",
   weight:"", height:"", bmi:"", bmiStatus:"", hfaStatus:"",
   nutritionalStatus:"", classificationOfBeneficiary:"",
-  pregnant:"", hasYoungChildren:"", dewormed:"", parentConsentMilk:"", fourPs:"", sbfpPreviousYears:"",
+  // The six Yes/No answers start at "No" rather than blank: a blank answer is
+  // not one of the two the form prints, and leaving it blank made the encoder
+  // answer it twice (once on screen, once on the printed form). Every one of
+  // them is still editable, and a male learner's pregnancy answer stays locked.
+  pregnant:"No", hasYoungChildren:"No", dewormed:"No", parentConsentMilk:"No", fourPs:"No", sbfpPreviousYears:"No",
 });
 
 // ── Feedback helpers ───────────────────────────────────────────────────────────

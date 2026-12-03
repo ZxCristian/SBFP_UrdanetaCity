@@ -74,14 +74,14 @@ function archivedSummaryRows(
       student.bmiStatus ||
       classifyBMI(
         student.bmi || calcBMI(student.weight, student.height),
-        student.ageYears || computeAge(student.dateOfBirth).years,
+        student.ageYears || computeAge(student.dateOfBirth, student.dateOfWeighing).years,
         student.sex,
       ),
     hfaStatus:
       student.hfaStatus ||
       classifyHFA(
         student.height,
-        student.ageYears || computeAge(student.dateOfBirth).years,
+        student.ageYears || computeAge(student.dateOfBirth, student.dateOfWeighing).years,
         student.sex,
       ),
   }));

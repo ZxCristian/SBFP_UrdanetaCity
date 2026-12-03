@@ -43,11 +43,13 @@ export async function keepAliveWrite(sql?: Sql): Promise<void> {
 }
 
 /**
- * Optional shared-secret gate for the keep-alive routes.
+ * Shared-secret gate for the keep-alive routes. Fails closed.
  *
- * When `KEEPALIVE_SECRET` is set, callers must present it as `?key=` or
- * `x-keepalive-key`; when it is unset the routes are open, because all an
- * anonymous caller can do is re-stamp one row or run one `select 1`.
+ * A caller must present `KEEPALIVE_SECRET` as `?key=` or `x-keepalive-key`,
+ * and when the secret is not configured the routes refuse every request. An
+ * open keep-alive is an unauthenticated way to make the database do work and
+ * to learn that it is reachable; refusing until the secret exists makes that
+ * impossible by accident. `docs/operations.md` says how to set it.
  *
  * Do not gate these routes with Better Auth's `auth.handler`: that router only
  * knows its own `/api/auth/*` paths and answers 404 for anything else, so the
@@ -55,7 +57,7 @@ export async function keepAliveWrite(sql?: Sql): Promise<void> {
  */
 export function keepAliveAuthorized(request: Request): boolean {
   const expected = process.env.KEEPALIVE_SECRET?.trim();
-  if (!expected) return true;
+  if (!expected) return false;
   const presented =
     request.headers.get("x-keepalive-key") ??
     new URL(request.url).searchParams.get("key") ??

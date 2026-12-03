@@ -128,6 +128,7 @@ function record(id: string, name: string, overrides: Partial<RecordRow> = {}): R
     name,
     sex: "F",
     gradeLevel: "Grade 3",
+    section: "",
     dateOfBirth: "2016-04-02",
     dateOfWeighing: "2026-07-10",
     ageYears: "10",
@@ -182,6 +183,7 @@ async function emptyDb(): Promise<PGlite> {
     "0010_teacher_login_lockout.sql",
     "0011_scale_and_retention.sql",
     "0012_integrity_guardrails.sql",
+    "0014_record_section.sql",
   ]) {
     await fresh.exec(await readFile(join(ROOT, "migrations", file), "utf8"));
   }
@@ -204,6 +206,7 @@ before(async () => {
     "0010_teacher_login_lockout.sql",
     "0011_scale_and_retention.sql",
     "0012_integrity_guardrails.sql",
+    "0014_record_section.sql",
   ]) {
     await pg.exec(await readFile(join(ROOT, "migrations", file), "utf8"));
   }

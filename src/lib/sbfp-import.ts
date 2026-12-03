@@ -481,7 +481,9 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
       continue;
     }
 
-    const computedAge = computeAge(dateOfBirth);
+    // The printed age is the age on the weighing date, so a re-imported form
+    // reproduces the same age the school printed instead of today's age.
+    const computedAge = computeAge(dateOfBirth, dateOfWeighing);
     const sheetAge = parseAge(at(row, "age"));
     const ageYears = computedAge.years || sheetAge.years;
     const ageMonths = computedAge.years ? computedAge.months : sheetAge.months;
@@ -501,6 +503,9 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
         name,
         sex,
         gradeLevel: grade,
+        // The workbook's Grade / Section cell is read for its grade; the
+        // section is not split out of it on import.
+        section: "",
         dateOfBirth,
         dateOfWeighing,
         ageYears,

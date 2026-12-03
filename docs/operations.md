@@ -53,9 +53,15 @@ Discord incoming webhook to also receive them there — the payload includes bot
 ## Keep-alive
 
 `/api/keep-alive` and `/api/keep-alive-daily` keep the free Supabase project from
-being paused. They are open when `KEEPALIVE_SECRET` is unset. Set it in
-production and call the routes with `?key=<secret>` from the external timer.
-`/api/keep-alive-daily` is the one that proves a write reached the database.
+being paused. Both **fail closed**: with `KEEPALIVE_SECRET` unset they answer
+401 to every caller, including the timer. Set it in production (and in preview
+if you run the timer there) and call the routes with `?key=<secret>` or the
+`x-keepalive-key` header. `/api/keep-alive-daily` is the one that proves a write
+reached the database.
+
+Nothing in `vercel.json` schedules either route, so the timer is external: a
+Vercel Cron job, a worker, or a one-line `curl` loop. Without one, the only
+DB activity is from people using the app.
 
 ## Access and data protection
 

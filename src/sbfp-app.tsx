@@ -1255,8 +1255,11 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
     if (key === "hfaStatus") manualStatus.current.hfa = true;
     setForm(f => {
       const next = { ...f, [key]: val };
-      if (key === "dateOfBirth") {
-        const age = computeAge(val);
+      // The age the form prints is the age on the weighing date, so either
+      // date moves it: a corrected birth date, or a weighing date typed after
+      // the birth date already set it.
+      if (key === "dateOfBirth" || key === "dateOfWeighing") {
+        const age = computeAge(next.dateOfBirth, next.dateOfWeighing);
         next.ageYears = age.years;
         next.ageMonths = age.months;
       }
@@ -1275,13 +1278,13 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
       // Auto-classify BMI only when measurements / age / sex change — NOT when editing HFA status.
       // The computed value (even an empty one) replaces the old status, so a
       // cleared weight can never leave a confident "Normal" behind.
-      const bmiInputsChanged = measuresChanged || key === "dateOfBirth" || key === "sex" || key === "ageYears";
+      const bmiInputsChanged = measuresChanged || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears";
       if (bmiInputsChanged && !manualStatus.current.bmi) {
         next.bmiStatus = classifyBMI(next.bmi || calcBMI(weight, height), ageY, sex);
       }
 
       // Auto-classify HFA only when height / age / sex change — NOT when editing BMI status
-      const hfaInputsChanged = key === "height" || key === "dateOfBirth" || key === "sex" || key === "ageYears";
+      const hfaInputsChanged = key === "height" || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears";
       if (hfaInputsChanged && !manualStatus.current.hfa) {
         next.hfaStatus = classifyHFA(height, ageY, sex);
       }
@@ -1465,6 +1468,9 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
             <select value={form.gradeLevel} onChange={e=>set("gradeLevel",e.target.value)} style={{ ...inp, cursor:"pointer" }} className={cls}>
               {grades.map(g=><option key={g}>{g}</option>)}
             </select>
+          </Field>
+          <Field t={t} label="Section">
+            <input value={form.section} onChange={e=>set("section",e.target.value)} placeholder="e.g. Rizal" style={inp} className={cls} />
           </Field>
           <Field t={t} label="Date of Birth">
             <input type="date" value={form.dateOfBirth} onChange={e=>set("dateOfBirth",e.target.value)} style={inp} className={cls} />
@@ -1683,7 +1689,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
           <div className="flex gap-2">
             <button
               onClick={async () => { setExporting(true); try { const { exportStudentsToExcel } = await import("@/lib/sbfp-export"); await exportStudentsToExcel(school, filtered, period === "All" ? "All" : period, activeSy); } finally { setExporting(false); } }}
-              disabled={filtered.length === 0}
+              disabled={filtered.length === 0 || exporting}
               className="px-4 py-2 text-sm font-semibold rounded-sm cursor-pointer border transition-colors"
               style={{
                 background: filtered.length === 0 ? t.surface2 : t.surface,
@@ -2055,7 +2061,7 @@ function SummaryTable({ students, school, activeSy }: { students:Student[]; scho
                   setExportError(err instanceof Error ? err.message : "The Form 2 export could not be built.");
                 } finally { setExporting(false); }
               }}
-              disabled={f.length === 0}
+              disabled={f.length === 0 || exporting}
               className="px-3 py-1.5 text-xs font-semibold rounded-sm border transition-colors"
               style={{
                 background: f.length === 0 ? t.surface2 : t.surface,
@@ -2478,12 +2484,20 @@ export default function App() {
     if (isAdmin) {
       const before = new Map(students.map((row) => [row.id, row]));
       const after = new Map(next.map((row) => [row.id, row]));
+      // The delete goes through the server, so the Trash list and its sidebar
+      // badge (both held in `access.store`) still show the pre-delete copy.
+      // Wait for the writes, then ask the store for its current rows — the same
+      // reload the Trash panel already uses after a Restore.
+      const deletions: Promise<unknown>[] = [];
       for (const row of students) {
         if (after.has(row.id)) continue;
-        void removeLearnerRecord({ data: { id: row.id } }).catch((err: unknown) => {
-          setSchoolError(err instanceof Error ? err.message : "The learner record was not deleted.");
-        });
+        deletions.push(
+          removeLearnerRecord({ data: { id: row.id } }).catch((err: unknown) => {
+            setSchoolError(err instanceof Error ? err.message : "The learner record was not deleted.");
+          }),
+        );
       }
+      if (deletions.length > 0) void Promise.all(deletions).then(() => access.reload());
       for (const row of next) {
         if (before.get(row.id) === row) continue;
         if (row.schoolId !== selectedSchool?.id) continue;
