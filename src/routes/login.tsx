@@ -516,10 +516,19 @@ function AdminPanel({
       </h2>
       <p style={{ fontSize: 13, color: T.sub, marginTop: 8, lineHeight: 1.6 }}>
         {access.status === "no-account" && access.email ? (
-          <>
-            No SBFP account has been issued for{" "}
-            <strong style={{ color: T.text }}>{access.email}</strong>.
-          </>
+          // A workspace read that failed leaves the store with no account. Say
+          // what actually went wrong instead of claiming no account was issued.
+          access.store.syncError ? (
+            <>
+              Signed in as <strong style={{ color: T.text }}>{access.email}</strong>, but the
+              console could not read your workspace. {access.store.syncError}
+            </>
+          ) : (
+            <>
+              No SBFP account has been issued for{" "}
+              <strong style={{ color: T.text }}>{access.email}</strong>.
+            </>
+          )
         ) : forgot ? (
           "Enter the Division Office email and we will send a link that lets you choose a new password."
         ) : (

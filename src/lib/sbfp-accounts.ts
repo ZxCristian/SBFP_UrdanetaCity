@@ -1074,6 +1074,33 @@ const RECORD_COLUMNS = `
   parent_consent_milk, four_ps, sbfp_previous_years
 `;
 
+let recordSectionReady: Promise<void> | null = null;
+
+/**
+ * Create migration 0014's `section` column on first use.
+ *
+ * A release can reach production before its migration is applied: the deploy is
+ * manual and `migrations/` is applied by a separate workflow. Every learner read
+ * and write names this column, so an un-migrated database would fail them all —
+ * and the Division Office's whole workspace read with them. The statement is
+ * idempotent and resolves once per serverless instance, so the database heals
+ * itself instead. `migrations/0014_record_section.sql` stays the canonical
+ * schema. Same pattern as the login-lock columns in
+ * `auth/sign-in-lockout.server.ts`.
+ */
+function ensureRecordSection(sql: Sql): Promise<void> {
+  recordSectionReady ??= (async () => {
+    await sql`
+      alter table sbfp_records
+        add column if not exists section text not null default ''
+    `;
+  })().catch((err) => {
+    recordSectionReady = null;
+    throw err;
+  });
+  return recordSectionReady;
+}
+
 interface TrashedDbRow extends RecordDbRow {
   deleted_at: string | Date;
   deleted_by: string | null;
@@ -1180,6 +1207,7 @@ export async function upsertRecord(
   // "No" in the form but is not locked, so an explicit "Yes" is preserved here.
   const pregnant = mustNotBePregnant(clean.sex) ? "No" : clean.pregnant;
   const activeSy = await getActiveSchoolYear(sql);
+  await ensureRecordSection(sql);
   await sql`
     insert into sbfp_records (
       id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
@@ -1290,6 +1318,7 @@ export async function upsertRecords(
   });
 
   const activeSy = await getActiveSchoolYear(sql);
+  await ensureRecordSection(sql);
   const saved = await sql<{ id: string }>`
     insert into sbfp_records (
       id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
@@ -1624,6 +1653,7 @@ export async function pullData(
   // It reads a school's raw records only after choosing that school (see
   // `getSchoolRecords`); the dashboard is served by aggregate SQL instead.
   const includeRecords = options.includeRecords ?? true;
+  await ensureRecordSection(sql);
 
   // Every read is independent, so all five go out together. The school year is
   // inlined as a subquery (the same rule as `getActiveSchoolYear`) so the record
@@ -1721,6 +1751,7 @@ export async function getSchoolRecords(
   schoolId: string,
 ): Promise<{ records: Student[]; total: number }> {
   if (!schoolId) return { records: [], total: 0 };
+  await ensureRecordSection(sql);
   const activeYear = `coalesce(
     (select sy from sbfp_school_years where closed_at is null order by sy desc limit 1),
     (select sy from sbfp_school_years order by sy desc limit 1),
@@ -1828,6 +1859,7 @@ export async function getArchivedYear(
     throw new SchoolYearError("year_not_found", "That school year is not in the archive.");
   }
   const active = !years[0].closed_at;
+  await ensureRecordSection(sql);
 
   const [statsRows, records, feedbacks, profiles, live, summaryExtras] = await Promise.all([
     archivedSchoolStats(sql, sy),
@@ -1889,6 +1921,7 @@ export async function getArchivedSchoolRecords(
   sy: string,
   schoolId: string,
 ): Promise<Student[]> {
+  await ensureRecordSection(sql);
   const rows = await sql.query<RecordDbRow>(
     `select ${RECORD_COLUMNS} from sbfp_records
      where deleted_at is null and sy = $1 and school_id = $2 order by created_at desc`,
