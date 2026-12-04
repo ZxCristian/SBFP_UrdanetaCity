@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   EMPTY_STUDENT,
   classifyBeneficiary,
+  computeAge,
   getGrades,
   isSpedSchool,
   printedSchoolIdNumber,
@@ -97,5 +98,38 @@ describe("tallyRecords", () => {
     assert.equal(all.learners, 2);
     assert.equal(all.hfa[1], 1);
     assert.equal(all.pregnantYoung, 1);
+  });
+});
+
+describe("computeAge", () => {
+  /** A birthday that makes the learner exactly `years` old today. */
+  const dobForAge = (years: number) => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - years);
+    d.setDate(d.getDate() - 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+
+  it("measures age at the weighing date, not today", () => {
+    assert.deepEqual(computeAge("2016-04-02", "2026-07-10"), { years: "10", months: "3" });
+    // The day before the fourth birthday: today's date would answer 10.
+    assert.deepEqual(computeAge("2016-04-02", "2020-04-01"), { years: "3", months: "11" });
+  });
+
+  it("borrows a month before the birthday, and a year at the turn of the year", () => {
+    assert.deepEqual(computeAge("2016-07-10", "2026-07-09"), { years: "9", months: "11" });
+    assert.deepEqual(computeAge("2016-07-10", "2026-07-10"), { years: "10", months: "0" });
+    // Turned 9 the day before the weighing, so 9 years and 0 months — not 10.
+    assert.deepEqual(computeAge("2016-12-31", "2026-01-01"), { years: "9", months: "0" });
+  });
+
+  it("returns blanks for a missing, unreadable, or future date of birth", () => {
+    assert.deepEqual(computeAge(""), { years: "", months: "" });
+    assert.deepEqual(computeAge("not-a-date", "2026-07-10"), { years: "", months: "" });
+    assert.deepEqual(computeAge("2026-07-11", "2026-07-10"), { years: "", months: "" });
+  });
+
+  it("still uses today when no weighing date is given", () => {
+    assert.deepEqual(computeAge(dobForAge(9)), { years: "9", months: "0" });
   });
 });

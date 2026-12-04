@@ -643,6 +643,51 @@ describe("learner encoding rules", () => {
   });
 });
 
+describe("learner section", () => {
+  let fresh: PGlite;
+  let db: Sql;
+
+  before(async () => {
+    fresh = await emptyDb();
+    db = toSql(fresh);
+  });
+
+  after(async () => {
+    await fresh.close();
+  });
+
+  it("keeps a section through a save, a reload and an edit", async () => {
+    await upsertRecord(db, SCHOOL_A, record("sec_rizal", "Sectioned Learner", { section: "Rizal" }));
+
+    const first = (await getSchoolRecords(db, SCHOOL_A)).records.find((row) => row.id === "sec_rizal");
+    assert.ok(first, "the saved learner is read back");
+    assert.equal(first.section, "Rizal");
+    assert.equal(first.gradeLevel, "Grade 3", "the section does not shift the grade column");
+
+    const raw = await db.query<{ section: string }>(
+      "select section from sbfp_records where id = $1",
+      ["sec_rizal"],
+    );
+    assert.equal(raw[0]?.section, "Rizal", "the section is written to its own column");
+
+    await upsertRecord(db, SCHOOL_A, record("sec_rizal", "Sectioned Learner", { section: "Bonifacio" }));
+    const edited = (await getSchoolRecords(db, SCHOOL_A)).records.find((row) => row.id === "sec_rizal");
+    assert.equal(edited?.section, "Bonifacio", "an edit updates the section in place");
+  });
+
+  it("reads an absent section as blank, and trims and caps what it stores", async () => {
+    await upsertRecord(db, SCHOOL_A, record("sec_blank", "No Section", { section: "" }));
+    await upsertRecord(db, SCHOOL_A, record("sec_trim", "Trimmed Section", { section: "  Rizal  " }));
+    await upsertRecord(db, SCHOOL_A, record("sec_long", "Long Section", { section: "x".repeat(45) }));
+
+    const rows = (await getSchoolRecords(db, SCHOOL_A)).records;
+    const sectionOf = (id: string) => rows.find((row) => row.id === id)?.section;
+    assert.equal(sectionOf("sec_blank"), "");
+    assert.equal(sectionOf("sec_trim"), "Rizal");
+    assert.equal(sectionOf("sec_long"), "x".repeat(40));
+  });
+});
+
 describe("trash and the Form 2 manual counts", () => {
   let fresh: PGlite;
   let db: Sql;

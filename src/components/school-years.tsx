@@ -191,6 +191,55 @@ function FilterButton({
 }
 
 /**
+ * One archived-year export button.
+ *
+ * Only the period lock uses `disabled`: a natively disabled button cannot say
+ * why a click did nothing. A busy button reads "Exporting…"; while another
+ * export holds the lock every button dims and announces `aria-disabled` but
+ * stays clickable, so the caller can report the refusal.
+ */
+function ExportButton({
+  t,
+  tone,
+  busy,
+  locked,
+  disabled,
+  onClick,
+  label,
+  titles,
+}: {
+  t: TC;
+  tone: "accent" | "blue";
+  busy: boolean;
+  locked: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  label: string;
+  titles: { idle: string; busy: string; locked: string; disabled?: string };
+}) {
+  const color = tone === "accent" ? t.accent : t.blue;
+  const background = tone === "accent" ? t.accentBg : t.blue + "14";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-busy={busy || undefined}
+      aria-disabled={(disabled || locked) || undefined}
+      className="px-2.5 py-1 text-[10px] rounded-sm border"
+      style={
+        disabled || locked
+          ? { color: t.faint, borderColor: t.border, background: t.surface2, cursor: "not-allowed" }
+          : { color, borderColor: color + "40", background, cursor: busy ? "progress" : "pointer" }
+      }
+      title={disabled ? titles.disabled : busy ? titles.busy : locked ? titles.locked : titles.idle}
+    >
+      {busy ? "Exporting…" : label}
+    </button>
+  );
+}
+
+/**
  * One school's learners, opened from the archive table.
  *
  * A modal instead of a table that expanded below the fold: the list is read on
@@ -521,6 +570,15 @@ export default function SchoolYears({
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  /** The archive export currently being built; `exportLock` is its synchronous copy. */
+  const [exporting, setExporting] = useState<{
+    schoolId: string;
+    form: "form1" | "form2";
+    label: string;
+  } | null>(null);
+  const exportLock = useRef(false);
+  /** Why a click did nothing, when another export already held the lock. */
+  const [exportNote, setExportNote] = useState("");
 
   const loadYears = async () => {
     try {
@@ -687,10 +745,45 @@ export default function SchoolYears({
     };
   };
 
-  const exportForm1 = async (schoolId: string) => {
-    if (!archive) return;
+  /** Whether this row's button is the export currently being built. */
+  const isExporting = (schoolId: string, form: "form1" | "form2") =>
+    exporting?.schoolId === schoolId && exporting.form === form;
+
+  /**
+   * Run one archive export under a synchronous lock.
+   *
+   * The ref is claimed before the first await, so a second click in the same
+   * tick is refused instead of clearing the first export's state in its own
+   * `finally` and flipping the button back to enabled mid-export.
+   */
+  const runExport = async (
+    job: { schoolId: string; form: "form1" | "form2"; label: string },
+    build: () => Promise<void>,
+  ) => {
+    if (exportLock.current) {
+      setExportNote("Another export is still being built — wait for it to finish.");
+      return;
+    }
+    exportLock.current = true;
+    setExporting(job);
     try {
-      const rows = (await recordsFor(archive.sy, schoolId)).filter(
+      await build();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `The ${job.label} export could not be built.`);
+    } finally {
+      exportLock.current = false;
+      setExporting(null);
+      // The "wait for it to finish" refusal refers to the export that just
+      // ended, so it must not outlive it.
+      setExportNote("");
+    }
+  };
+
+  const exportForm1 = async (schoolId: string) => {
+    const year = archive;
+    if (!year) return;
+    await runExport({ schoolId, form: "form1", label: "Form 1A" }, async () => {
+      const rows = (await recordsFor(year.sy, schoolId)).filter(
         (r) => period === "All" || r.period === period,
       );
       if (rows.length === 0) {
@@ -700,14 +793,13 @@ export default function SchoolYears({
       const info = formInfo(schoolId);
       if (!info) return;
       const { exportStudentsToExcel } = await import("@/lib/sbfp-export");
-      await exportStudentsToExcel(info, rows, period, archive.sy);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The export could not be built.");
-    }
+      await exportStudentsToExcel(info, rows, period, year.sy);
+    });
   };
 
   const exportForm2 = async (schoolId: string) => {
-    if (!archive) return;
+    const year = archive;
+    if (!year) return;
     if (period === "All") {
       setError("Choose Baseline, Midline, or Endline to export Form 2 — it covers one feeding period.");
       return;
@@ -717,8 +809,8 @@ export default function SchoolYears({
       setError("That school is no longer in the school list.");
       return;
     }
-    try {
-      const rows = (await recordsFor(archive.sy, schoolId)).filter((r) => r.period === period);
+    await runExport({ schoolId, form: "form2", label: "Form 2" }, async () => {
+      const rows = (await recordsFor(year.sy, schoolId)).filter((r) => r.period === period);
       if (rows.length === 0) {
         setError("That school has no learner records in this period.");
         return;
@@ -730,14 +822,12 @@ export default function SchoolYears({
         school: info,
         period,
         cohort: "All",
-        sy: archive.sy,
+        sy: year.sy,
         bmiStatuses: BMI_STATUSES,
         hfaStatuses: HFA_STATUSES,
-        rows: archivedSummaryRows(school, rows, period, archive.summaryExtras),
+        rows: archivedSummaryRows(school, rows, period, year.summaryExtras),
       });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The Form 2 export could not be built.");
-    }
+    });
   };
 
   const inp: CSSProperties = {
@@ -1026,6 +1116,19 @@ export default function SchoolYears({
                 )}
               </div>
 
+              {(exporting || exportNote) && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="text-[10px] leading-relaxed"
+                  style={{ color: exporting ? t.accent : t.warning }}
+                >
+                  {exporting
+                    ? `Building ${exporting.label} for ${schoolName(exporting.schoolId)} — keep this page open until the download starts.`
+                    : exportNote}
+                </p>
+              )}
+
               {schoolRows.length === 0 ? (
                 <div className="p-6 text-center" style={{ border: `1px dashed ${t.border}` }}>
                   <p className="text-sm" style={{ color: t.sub }}>No learner records were encoded this year.</p>
@@ -1082,32 +1185,34 @@ export default function SchoolYears({
                               >
                                 View learners
                               </button>
-                              <button
+                              <ExportButton
+                                t={t}
+                                tone="accent"
+                                busy={isExporting(row.school.id, "form1")}
+                                locked={exporting !== null && !isExporting(row.school.id, "form1")}
                                 onClick={() => void exportForm1(row.school.id)}
-                                className="px-2.5 py-1 text-[10px] rounded-sm cursor-pointer border"
-                                style={{ color: t.accent, borderColor: t.accent + "40", background: t.accentBg }}
-                                title="SBFP Form 1A — Master List"
-                              >
-                                ↓ Form 1
-                              </button>
-                              <button
-                                onClick={() => void exportForm2(row.school.id)}
-                                disabled={period === "All"}
-                                className="px-2.5 py-1 text-[10px] rounded-sm border"
-                                style={{
-                                  color: period === "All" ? t.faint : t.blue,
-                                  borderColor: period === "All" ? t.border : t.blue + "40",
-                                  background: period === "All" ? t.surface2 : t.blue + "14",
-                                  cursor: period === "All" ? "not-allowed" : "pointer",
+                                label="↓ Form 1"
+                                titles={{
+                                  idle: "SBFP Form 1A — Master List",
+                                  busy: "Building the Form 1A workbook — keep this page open",
+                                  locked: "Another export is running — wait for it to finish",
                                 }}
-                                title={
-                                  period === "All"
-                                    ? "Choose a period above to export Form 2"
-                                    : "SBFP Form 2 — Summary of Beneficiaries"
-                                }
-                              >
-                                ↓ Form 2
-                              </button>
+                              />
+                              <ExportButton
+                                t={t}
+                                tone="blue"
+                                busy={isExporting(row.school.id, "form2")}
+                                locked={exporting !== null && !isExporting(row.school.id, "form2")}
+                                disabled={period === "All"}
+                                onClick={() => void exportForm2(row.school.id)}
+                                label="↓ Form 2"
+                                titles={{
+                                  idle: "SBFP Form 2 — Summary of Beneficiaries",
+                                  busy: "Building the Form 2 workbook — keep this page open",
+                                  locked: "Another export is running — wait for it to finish",
+                                  disabled: "Choose a period above to export Form 2",
+                                }}
+                              />
                             </div>
                           </td>
                         </tr>

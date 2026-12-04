@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "./db.ts";
-import { keepAliveWrite } from "./sbfp-keepalive.ts";
+import { keepAliveAuthorized, keepAliveWrite } from "./sbfp-keepalive.ts";
 
 // The daily keep-alive is one silent write into `sbfp_keepalive`, created by
 // `migrations/0013_keepalive.sql`. These tests run the real SQL the app runs,
@@ -93,5 +93,61 @@ describe("keepAliveWrite", () => {
     } finally {
       await bare.close();
     }
+  });
+});
+
+/** Set (or unset) the secret for one assertion, then put the environment back. */
+function withSecret(secret: string | undefined, run: () => void): void {
+  const saved = process.env.KEEPALIVE_SECRET;
+  try {
+    if (secret === undefined) delete process.env.KEEPALIVE_SECRET;
+    else process.env.KEEPALIVE_SECRET = secret;
+    run();
+  } finally {
+    if (saved === undefined) delete process.env.KEEPALIVE_SECRET;
+    else process.env.KEEPALIVE_SECRET = saved;
+  }
+}
+
+const keepAliveRequest = (path: string, headers: Record<string, string> = {}) =>
+  new Request(`https://sbfpurdanetacity.vercel.app${path}`, { headers });
+
+describe("keepAliveAuthorized", () => {
+  it("refuses every request while the secret is not configured", () => {
+    withSecret(undefined, () => {
+      assert.equal(keepAliveAuthorized(keepAliveRequest("/api/keep-alive-daily")), false);
+      assert.equal(keepAliveAuthorized(keepAliveRequest("/api/keep-alive-daily?key=anything")), false);
+      assert.equal(
+        keepAliveAuthorized(keepAliveRequest("/api/keep-alive-daily", { "x-keepalive-key": "anything" })),
+        false,
+      );
+    });
+  });
+
+  it("treats a blank secret as unconfigured too", () => {
+    withSecret("   ", () => {
+      assert.equal(keepAliveAuthorized(keepAliveRequest("/api/keep-alive?key=   ")), false);
+    });
+  });
+
+  it("refuses a wrong or missing key in either place", () => {
+    withSecret("daily-touch-2026", () => {
+      assert.equal(keepAliveAuthorized(keepAliveRequest("/api/keep-alive-daily")), false);
+      assert.equal(keepAliveAuthorized(keepAliveRequest("/api/keep-alive-daily?key=wrong")), false);
+      assert.equal(
+        keepAliveAuthorized(keepAliveRequest("/api/keep-alive-daily", { "x-keepalive-key": "wrong" })),
+        false,
+      );
+    });
+  });
+
+  it("accepts the configured key from the query string or the header", () => {
+    withSecret("daily-touch-2026", () => {
+      assert.equal(keepAliveAuthorized(keepAliveRequest("/api/keep-alive-daily?key=daily-touch-2026")), true);
+      assert.equal(
+        keepAliveAuthorized(keepAliveRequest("/api/keep-alive-daily", { "x-keepalive-key": "daily-touch-2026" })),
+        true,
+      );
+    });
   });
 });
