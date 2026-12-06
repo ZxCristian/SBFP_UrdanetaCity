@@ -113,6 +113,14 @@ export interface SummaryMatrixRow {
   bmi: number[];
   /** HFA counts, in the same order as `HFA_STATUSES`. */
   hfa: number[];
+  /**
+   * Learners in the row with no weight status. Form 2's Weight Total adds these
+   * to the status columns, so a learner weighed before her fifth birthday —
+   * outside the WHO 5–19 tables — still counts in the Total.
+   */
+  bmiUnclassified: number;
+  /** The Height Total's equivalent: learners with no height-for-age status. */
+  hfaUnclassified: number;
   /** Learners with `pregnant` or `hasYoungChildren` = Yes. */
   pregnantYoung: number;
   /** Learners dewormed (Yes). */
@@ -338,6 +346,14 @@ export function countsAsPregnantOrYoung(s: {
 export interface Tally {
   bmi: number[];
   hfa: number[];
+  /**
+   * Counted learners whose weight status is blank or not a WHO class. A learner
+   * weighed before her fifth birthday is outside the 5–19 reference tables, so
+   * she has no status; Form 2's Weight Total adds her in.
+   */
+  bmiUnclassified: number;
+  /** Counted learners with no height-for-age status, for the Height Total. */
+  hfaUnclassified: number;
   learners: number;
   fourPs: number;
   sbfp: number;
@@ -359,6 +375,8 @@ export function tallyRecords(
   const out: Tally = {
     bmi: BMI_STATUSES.map(() => 0),
     hfa: HFA_STATUSES.map(() => 0),
+    bmiUnclassified: 0,
+    hfaUnclassified: 0,
     learners: 0,
     fourPs: 0,
     sbfp: 0,
@@ -371,8 +389,10 @@ export function tallyRecords(
     out.learners += 1;
     const bmi = BMI_STATUSES.indexOf(s.bmiStatus);
     if (bmi >= 0) out.bmi[bmi] += 1;
+    else out.bmiUnclassified += 1;
     const hfa = HFA_STATUSES.indexOf(s.hfaStatus);
     if (hfa >= 0) out.hfa[hfa] += 1;
+    else out.hfaUnclassified += 1;
     if (s.fourPs === "Yes") out.fourPs += 1;
     if (s.sbfpPreviousYears === "Yes") out.sbfp += 1;
     if (s.dewormed === "Yes") out.dewormed += 1;

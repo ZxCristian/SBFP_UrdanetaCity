@@ -473,9 +473,9 @@ export async function buildSummaryWorkbook(
       const values: (string | number | null)[] = [
         row.sex,
         ...WEIGHT_COLUMNS.map(c => countFor(row.bmi, bmiStatuses, c.statuses)),
-        row.bmi.reduce((a, b) => a + b, 0),
+        row.bmi.reduce((a, b) => a + b, 0) + row.bmiUnclassified,
         ...HEIGHT_COLUMN_LABELS.map(label => countFor(row.hfa, hfaStatuses, [label])),
-        row.hfa.reduce((a, b) => a + b, 0),
+        row.hfa.reduce((a, b) => a + b, 0) + row.hfaUnclassified,
         row.pregnantYoung,
         row.atRisk,
         countFor(row.hfa, hfaStatuses, STUNTED_STATUSES),
@@ -530,10 +530,16 @@ export async function buildSummaryWorkbook(
 
   ws.mergeCells(`${L(C_GRADE)}${noteRow + 1}:${L(C_LAST)}${noteRow + 1}`);
   const scope = cohort && cohort !== "All" ? ` · ${cohort} only` : "";
+  // Learners the Weight/Height Totals count but no WHO status column can hold.
+  const unclassified =
+    rows.find((row) => row.grade === "GRAND TOTAL" && row.sex === "Total")?.bmiUnclassified ?? 0;
   const printed = ws.getCell(noteRow + 1, C_GRADE);
   printed.value =
     `Generated ${new Date().toISOString().slice(0, 10)} · ${period} period${scope} · ` +
-    `${school.type} · School Year ${sy}`;
+    `${school.type} · School Year ${sy}` +
+    (unclassified > 0
+      ? ` · ${unclassified} learner${unclassified === 1 ? "" : "s"} counted in the Totals without a WHO 5–19 status`
+      : "");
   printed.font = { name: FONT, size: 8, italic: true };
 
   return (await workbook.xlsx.writeBuffer()) as unknown as ArrayBuffer;

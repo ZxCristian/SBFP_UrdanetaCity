@@ -138,6 +138,9 @@ export function Form2Sheet({
   };
   const dateStart = formatDateMDY(school.dateStartFeeding);
   const printedName = printedSchoolName(school, cohort);
+  /** Learners the form totals but a WHO status column cannot hold (under 5 at weighing). */
+  const unclassified =
+    rows.find((row) => row.grade === "GRAND TOTAL" && row.sex === "Total")?.bmiUnclassified ?? 0;
 
   const cells = (row: Form2Row) => {
     const weight = [
@@ -146,9 +149,9 @@ export function Form2Sheet({
       row.bmi[2] ?? 0,
       (row.bmi[3] ?? 0) + (row.bmi[4] ?? 0),
     ];
-    const weightTotal = weight.reduce((a, b) => a + b, 0);
+    const weightTotal = weight.reduce((a, b) => a + b, 0) + row.bmiUnclassified;
     const height = [row.hfa[0] ?? 0, row.hfa[1] ?? 0, row.hfa[2] ?? 0, row.hfa[3] ?? 0];
-    const heightTotal = height.reduce((a, b) => a + b, 0);
+    const heightTotal = height.reduce((a, b) => a + b, 0) + row.hfaUnclassified;
     const stunted = (row.hfa[0] ?? 0) + (row.hfa[1] ?? 0);
     const isGrand = row.grade === "GRAND TOTAL";
     const editable = !isGrand && row.sex !== "Total" && Boolean(onExtraChange);
@@ -311,6 +314,14 @@ export function Form2Sheet({
           </tbody>
         </table>
       </div>
+
+      {unclassified > 0 && (
+        <p style={{ fontSize: 9, lineHeight: 1.5, color: "#5c4b13", background: "#fff9dc", border: "1px solid #e4d79a", borderRadius: 3, padding: "5px 8px", marginTop: 10 }}>
+          {unclassified} learner{unclassified === 1 ? "" : "s"} in this period {unclassified === 1 ? "has" : "have"} no
+          WHO 5–19 status — a learner weighed before her fifth birthday is outside the 5–19 reference tables. The Weight and
+          Height Totals count {unclassified === 1 ? "that learner" : "them"}; the status columns do not.
+        </p>
+      )}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 36, marginTop: 26, fontSize: 10.5 }}>
         {[

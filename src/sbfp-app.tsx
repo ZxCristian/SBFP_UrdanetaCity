@@ -2002,6 +2002,8 @@ function SummaryTable({ students, school, activeSy }: { students:Student[]; scho
           sex: lbl,
           bmi: counts.bmi,
           hfa: counts.hfa,
+          bmiUnclassified: counts.bmiUnclassified,
+          hfaUnclassified: counts.hfaUnclassified,
           pregnantYoung: counts.pregnantYoung,
           dewormed: counts.dewormed,
           fourPs: counts.fourPs,

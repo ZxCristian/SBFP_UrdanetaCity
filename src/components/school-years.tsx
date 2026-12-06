@@ -122,6 +122,8 @@ function archivedSummaryRows(
         sex: sexLabel,
         bmi: counts.bmi,
         hfa: counts.hfa,
+        bmiUnclassified: counts.bmiUnclassified,
+        hfaUnclassified: counts.hfaUnclassified,
         pregnantYoung: counts.pregnantYoung,
         dewormed: counts.dewormed,
         fourPs: counts.fourPs,
