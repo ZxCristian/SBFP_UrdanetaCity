@@ -181,11 +181,14 @@ function Pill({ label, color }: { label: string; color: string }) {
   return <span className="text-[9px] px-1.5 py-0.5 rounded-sm" style={{ background:color+"20", color, border:`1px solid ${color}40` }}>{label}</span>;
 }
 
+/** District-scale counts read better grouped (29,000 rather than 29000). */
+const fmtCount = (n: number) => n.toLocaleString("en-US");
+
 function StatCard({ label, value, accent, t }: { label:string; value:string|number; accent?:boolean; t:TC }) {
   return (
     <div style={{ border:`1px solid ${t.border}`, background:t.surface }} className="p-4 flex flex-col gap-2">
       <div className="text-[9px] tracking-widest uppercase" style={{ color:t.sub }}>{label}</div>
-      <div className="text-2xl font-semibold" style={{ fontFamily:"'JetBrains Mono',monospace", color: accent ? t.accent : t.text }}>{value}</div>
+      <div className="text-2xl font-semibold" style={{ fontFamily:"'JetBrains Mono',monospace", color: accent ? t.accent : t.text }}>{typeof value === "number" ? fmtCount(value) : value}</div>
     </div>
   );
 }
@@ -409,7 +412,7 @@ function DistrictDashboard({ summary, schools, feedbacks, activeSy, onOpenFeedba
             <div key={c.label} className="mb-3">
               <div className="flex justify-between mb-1">
                 <span className="text-xs" style={{ color:t.sub }}>{c.label}</span>
-                <span className="text-[10px]" style={{ fontFamily:"'JetBrains Mono',monospace", color:c.color }}>{c.val}</span>
+                <span className="text-[10px]" style={{ fontFamily:"'JetBrains Mono',monospace", color:c.color }}>{fmtCount(c.val)}</span>
               </div>
               <Bar val={c.val} max={maxBMI} color={c.color} t={t} />
             </div>
@@ -421,7 +424,7 @@ function DistrictDashboard({ summary, schools, feedbacks, activeSy, onOpenFeedba
             <div key={c.label} className="mb-3">
               <div className="flex justify-between mb-1">
                 <span className="text-xs" style={{ color:t.sub }}>{c.label}</span>
-                <span className="text-[10px]" style={{ fontFamily:"'JetBrains Mono',monospace", color:c.color }}>{c.val}</span>
+                <span className="text-[10px]" style={{ fontFamily:"'JetBrains Mono',monospace", color:c.color }}>{fmtCount(c.val)}</span>
               </div>
               <Bar val={c.val} max={maxHFA} color={c.color} t={t} />
             </div>
@@ -432,7 +435,7 @@ function DistrictDashboard({ summary, schools, feedbacks, activeSy, onOpenFeedba
           <div className="flex items-end gap-3 h-28">
             {periodCounts.map(d => (
               <div key={d.period} className="flex-1 flex flex-col items-center gap-2">
-                <span className="text-sm font-semibold" style={{ fontFamily:"'JetBrains Mono',monospace", color:t.period[d.period] }}>{d.count}</span>
+                <span className="text-sm font-semibold" style={{ fontFamily:"'JetBrains Mono',monospace", color:t.period[d.period] }}>{fmtCount(d.count)}</span>
                 <div className="w-full rounded-sm" style={{ height:`${(d.count/maxPeriod)*70}px`, minHeight:"2px", background:t.period[d.period]+"70" }} />
                 <span className="text-[9px]" style={{ color:t.period[d.period] }}>{d.period}</span>
               </div>
@@ -452,8 +455,8 @@ function DistrictDashboard({ summary, schools, feedbacks, activeSy, onOpenFeedba
                   <span className="text-sm" style={{ color:t.text }}>{x.school.name}</span>
                 </div>
                 <div className="flex items-center gap-4">
-                  <span className="text-xs" style={{ color:t.dim }}>{x.learners} students</span>
-                  <span className="text-xs font-semibold" style={{ fontFamily:"'JetBrains Mono',monospace", color:x.atRisk>0?t.danger:t.dim }}>{x.atRisk} at-risk</span>
+                  <span className="text-xs" style={{ color:t.dim }}>{fmtCount(x.learners)} students</span>
+                  <span className="text-xs font-semibold" style={{ fontFamily:"'JetBrains Mono',monospace", color:x.atRisk>0?t.danger:t.dim }}>{fmtCount(x.atRisk)} at-risk</span>
                 </div>
               </div>
             ))}
@@ -1107,7 +1110,7 @@ function Dashboard({ students, school, activeSy }: { students:Student[]; school:
           {bmiDist.map(c=>(
             <div key={c.label} className="mb-3">
               <div className="flex justify-between mb-1"><span className="text-xs" style={{ color:t.sub }}>{c.label}</span>
-                <span className="text-[10px]" style={{ fontFamily:"'JetBrains Mono',monospace", color:c.color }}>{c.val}</span></div>
+                <span className="text-[10px]" style={{ fontFamily:"'JetBrains Mono',monospace", color:c.color }}>{fmtCount(c.val)}</span></div>
               <Bar val={c.val} max={maxBMI} color={c.color} t={t} />
             </div>
           ))}
@@ -1117,7 +1120,7 @@ function Dashboard({ students, school, activeSy }: { students:Student[]; school:
           {hfaDist.map(c=>(
             <div key={c.label} className="mb-3">
               <div className="flex justify-between mb-1"><span className="text-xs" style={{ color:t.sub }}>{c.label}</span>
-                <span className="text-[10px]" style={{ fontFamily:"'JetBrains Mono',monospace", color:c.color }}>{c.val}</span></div>
+                <span className="text-[10px]" style={{ fontFamily:"'JetBrains Mono',monospace", color:c.color }}>{fmtCount(c.val)}</span></div>
               <Bar val={c.val} max={maxHFA} color={c.color} t={t} />
             </div>
           ))}
@@ -1879,11 +1882,18 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
 function TrashPanel({ trash, schools, onRestored }: { trash: TrashedRecord[]; schools: School[]; onRestored?: () => void }) {
   const t = useT();
   const [q, setQ] = useState("");
+  /** The trash keeps every deleted row for the year, so it is paged. */
+  const [page, setPage] = useState(0);
+  const pageSize = 50;
   const schoolName = (id: string) => schools.find(s => s.id === id)?.name ?? "Unknown school";
   const needle = q.trim().toLowerCase();
   const rows = trash.filter(r =>
     !needle || `${r.name} ${r.gradeLevel} ${r.period} ${schoolName(r.schoolId)}`.toLowerCase().includes(needle),
   );
+  useEffect(() => setPage(0), [q]);
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, pageCount - 1);
+  const visibleRows = rows.slice(safePage * pageSize, safePage * pageSize + pageSize);
 
   return (
     <div className="flex flex-col gap-5">
@@ -1924,11 +1934,11 @@ function TrashPanel({ trash, schools, onRestored }: { trash: TrashedRecord[]; sc
               </tr>
             </thead>
             <tbody>
-              {rows.map(r => (
+              {visibleRows.map(r => (
                 <tr key={r.id} style={{ borderBottom: `1px solid ${t.surfaceDeep}` }}>
                   <td className="px-3 py-2.5" style={{ color: t.text }}>
                     <div style={{ fontWeight: 500 }}>{r.name || "Unnamed learner"}</div>
-                    <div style={{ color: t.faint, fontSize: 10 }}>{r.schoolId} · {r.sy}</div>
+                    <div style={{ color: t.faint, fontSize: 10 }}>{formatSchoolYear(r.sy)}</div>
                   </td>
                   <td className="px-3 py-2.5" style={{ color: t.sub }}>{schoolName(r.schoolId)}</td>
                   <td className="px-3 py-2.5" style={{ color: t.sub }}>{r.gradeLevel || "—"} · {r.period}</td>
@@ -1949,6 +1959,25 @@ function TrashPanel({ trash, schools, onRestored }: { trash: TrashedRecord[]; sc
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {rows.length > pageSize && (
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <span className="text-[11px]" style={{ color: t.sub }}>
+            Showing {safePage * pageSize + 1}–{Math.min(rows.length, (safePage + 1) * pageSize)} of {rows.length} deleted records
+          </span>
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}
+              className="px-3 py-1.5 text-xs rounded-sm border" style={{ borderColor:t.border, color:t.sub, background:safePage===0?t.surface2:t.surface, cursor:safePage===0?"not-allowed":"pointer" }}>
+              ← Previous
+            </button>
+            <span className="text-[11px]" style={{ color:t.sub }}>Page {safePage + 1} / {pageCount}</span>
+            <button type="button" disabled={safePage >= pageCount - 1} onClick={() => setPage(safePage + 1)}
+              className="px-3 py-1.5 text-xs rounded-sm border" style={{ borderColor:t.border, color:t.sub, background:safePage>=pageCount-1?t.surface2:t.surface, cursor:safePage>=pageCount-1?"not-allowed":"pointer" }}>
+              Next →
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -9,10 +9,8 @@
  * carries, so a school account gets its own warm portal theme instead of the
  * Division Office's console sign-in page.
  */
-import { useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import TeacherApp from "@/teacher-app";
-import { prewarmExcelExport } from "@/lib/prewarm-export";
 
 export interface HomeSearch {
   reset?: string;
@@ -36,7 +34,9 @@ export const Route = createFileRoute("/")({
 
 function Home() {
   const { reset } = Route.useSearch();
-  // Form 1/Form 2 exports share the Excel chunk — warm it while the portal idles.
-  useEffect(prewarmExcelExport, []);
+  // The Excel chunk (~900 KB) is warmed by the portal itself once a teacher has
+  // signed in (see `teacher-app.tsx`). Warming it here warmed it for every
+  // signed-out visitor too, so the public sign-in page downloaded a workbook
+  // engine it could never use.
   return <TeacherApp resetToken={reset} />;
 }
