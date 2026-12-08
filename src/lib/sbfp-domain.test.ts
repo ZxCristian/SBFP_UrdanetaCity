@@ -99,6 +99,34 @@ describe("tallyRecords", () => {
     assert.equal(all.hfa[1], 1);
     assert.equal(all.pregnantYoung, 1);
   });
+
+  it("reads a learner weighed before her fifth birthday at the tables' first year", () => {
+    const young = {
+      ...EMPTY_STUDENT("es44", "Baseline"),
+      id: "c", name: "C", sex: "M", gradeLevel: "Kinder",
+      dateOfBirth: "2022-03-01", dateOfWeighing: "2026-07-10",
+      ageYears: "4", ageMonths: "4",
+      weight: "15", height: "100", bmi: "15.00",
+    } as const;
+    const counted = tallyRecords([young], null, null, () => true);
+    assert.equal(counted.learners, 1);
+    assert.equal(counted.bmiUnclassified, 0);
+    assert.equal(counted.hfaUnclassified, 0);
+    // The age-5 references put 15.00 kg/m² at Normal and 100 cm at Stunted.
+    assert.equal(counted.bmi[2], 1);
+    assert.equal(counted.hfa[1], 1);
+  });
+
+  it("leaves a record with no usable measurement unclassified", () => {
+    const blank = {
+      ...EMPTY_STUDENT("es44", "Baseline"),
+      id: "d", name: "D", sex: "F", gradeLevel: "Grade 1", ageYears: "7",
+    } as const;
+    const counted = tallyRecords([blank], null, null, () => true);
+    assert.equal(counted.learners, 1);
+    assert.equal(counted.bmiUnclassified, 1);
+    assert.equal(counted.hfaUnclassified, 1);
+  });
 });
 
 describe("computeAge", () => {

@@ -114,9 +114,10 @@ export interface SummaryMatrixRow {
   /** HFA counts, in the same order as `HFA_STATUSES`. */
   hfa: number[];
   /**
-   * Learners in the row with no weight status. Form 2's Weight Total adds these
-   * to the status columns, so a learner weighed before her fifth birthday —
-   * outside the WHO 5–19 tables — still counts in the Total.
+   * Learners in the row with no weight status even after their measurements
+   * are classified at the tables' age band — a record still missing a weight,
+   * height or date of birth. Form 2's Weight Total adds these to the status
+   * columns, so every learner the row counts is in the Total.
    */
   bmiUnclassified: number;
   /** The Height Total's equivalent: learners with no height-for-age status. */
@@ -347,9 +348,9 @@ export interface Tally {
   bmi: number[];
   hfa: number[];
   /**
-   * Counted learners whose weight status is blank or not a WHO class. A learner
-   * weighed before her fifth birthday is outside the 5–19 reference tables, so
-   * she has no status; Form 2's Weight Total adds her in.
+   * Counted learners with no WHO weight class even after their own
+   * measurements are read at the tables' age band — a record still missing a
+   * weight, height or date of birth. Form 2's Weight Total adds them in.
    */
   bmiUnclassified: number;
   /** Counted learners with no height-for-age status, for the Height Total. */
@@ -387,10 +388,17 @@ export function tallyRecords(
     if (sex !== null && s.sex !== sex) continue;
     if (grade !== null && !inGrade(s.gradeLevel, grade)) continue;
     out.learners += 1;
-    const bmi = BMI_STATUSES.indexOf(s.bmiStatus);
+    // A stored status always wins. A blank one (a learner weighed before her
+    // fifth birthday, or a record saved before the status was filled in) is
+    // read from her own measurements at the tables' age band, so the row's
+    // status columns add up to the learners the row counts.
+    const measured = s.bmiStatus && s.hfaStatus ? null : classifyFromMeasurements(s);
+    const bmiStatus: BMIStatus = s.bmiStatus || measured?.bmi || "";
+    const hfaStatus: HFAStatus = s.hfaStatus || measured?.hfa || "";
+    const bmi = BMI_STATUSES.indexOf(bmiStatus);
     if (bmi >= 0) out.bmi[bmi] += 1;
     else out.bmiUnclassified += 1;
-    const hfa = HFA_STATUSES.indexOf(s.hfaStatus);
+    const hfa = HFA_STATUSES.indexOf(hfaStatus);
     if (hfa >= 0) out.hfa[hfa] += 1;
     else out.hfaUnclassified += 1;
     if (s.fourPs === "Yes") out.fourPs += 1;
@@ -489,6 +497,49 @@ export function classifyHFA(height: string, ageYears: string, sex: string): HFAS
   if (z < -2) return "Stunted";
   if (z <= 2) return "Normal";
   return "Tall";
+}
+
+/** The first and last age the WHO 2007 5–19 reference tables cover. */
+export const WHO_MIN_AGE = 5;
+export const WHO_MAX_AGE = 19;
+
+/** A learner's age in whole years at the weighing date, or NaN when unknown. */
+function ageAtWeighing(s: {
+  ageYears?: string; dateOfBirth?: string; dateOfWeighing?: string;
+}): number {
+  const stored = parseInt(String(s.ageYears ?? "").trim(), 10);
+  if (Number.isFinite(stored) && stored >= 0) return stored;
+  const derived = parseInt(computeAge(s.dateOfBirth ?? "", s.dateOfWeighing).years, 10);
+  return Number.isFinite(derived) && derived >= 0 ? derived : NaN;
+}
+
+/**
+ * The WHO classes a learner's own measurements give, with her age held inside
+ * the 5–19 tables.
+ *
+ * A learner weighed before her fifth birthday had no status at encode time —
+ * the tables start at five — so she used to drop out of every status column
+ * while still counting in the form's learner total. She is read at the table's
+ * first year instead (a four-year-old as a five-year-old), and a learner past
+ * 19 at its last, so every weighed learner lands in a column. A record with no
+ * usable age or measurement still comes back blank.
+ */
+export function classifyFromMeasurements(s: {
+  sex: string;
+  ageYears?: string;
+  dateOfBirth?: string;
+  dateOfWeighing?: string;
+  weight?: string;
+  height?: string;
+  bmi?: string;
+}): { bmi: BMIStatus; hfa: HFAStatus } {
+  const age = ageAtWeighing(s);
+  if (Number.isNaN(age)) return { bmi: "", hfa: "" };
+  const band = String(Math.min(WHO_MAX_AGE, Math.max(WHO_MIN_AGE, age)));
+  return {
+    bmi: classifyBMI(s.bmi || calcBMI(s.weight ?? "", s.height ?? ""), band, s.sex),
+    hfa: classifyHFA(s.height ?? "", band, s.sex),
+  };
 }
 
 // ── Learner records ────────────────────────────────────────────────────────────

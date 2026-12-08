@@ -28,8 +28,9 @@ import {
   HFA_STATUSES,
   PERIODS,
   calcBMI,
-  classifyBMI,
   classifyBeneficiary,
+  classifyBMI,
+  classifyFromMeasurements,
   classifyHFA,
   computeAge,
   defaultsToNotPregnant,
@@ -2229,25 +2230,22 @@ function SummaryTable({ school, onEntry }: { school: School; onEntry: () => void
   const perPeriod = PERIODS.map(p => ({ p, n: mine.filter(r => r.period === p).length }));
 
   /**
-   * A record can carry no stored WHO status (an older record, or one whose
-   * status was cleared). Classify it from its own measurements here, so the
-   * table never counts a weighed learner in the learner total but in none of
-   * the status columns.
+   * A record can carry no stored WHO status — an older record, or one weighed
+   * before her fifth birthday, which sits outside the 5–19 tables. Classify it
+   * from its own measurements at the tables' age band here, so the table never
+   * counts a weighed learner in the learner total but in none of the status
+   * columns.
    */
   const rows = useMemo(
-    () => shown.map(s => ({
-      ...s,
-      bmiStatus: s.bmiStatus || classifyBMI(
-        s.bmi || calcBMI(s.weight, s.height),
-        s.ageYears || computeAge(s.dateOfBirth, s.dateOfWeighing).years,
-        s.sex,
-      ),
-      hfaStatus: s.hfaStatus || classifyHFA(
-        s.height,
-        s.ageYears || computeAge(s.dateOfBirth, s.dateOfWeighing).years,
-        s.sex,
-      ),
-    })),
+    () => shown.map(s => {
+      if (s.bmiStatus && s.hfaStatus) return s;
+      const measured = classifyFromMeasurements(s);
+      return {
+        ...s,
+        bmiStatus: s.bmiStatus || measured.bmi,
+        hfaStatus: s.hfaStatus || measured.hfa,
+      };
+    }),
     [shown],
   );
 
@@ -2414,9 +2412,8 @@ function SummaryTable({ school, onEntry }: { school: School; onEntry: () => void
           {unclassified > 0 && (
             <p style={{ fontSize: 12, color: C.warn, marginTop: -6 }}>
               {unclassified} learner{unclassified === 1 ? "" : "s"} in this period {unclassified === 1 ? "has" : "have"} no
-              BMI or height-for-age status — usually a learner weighed before her fifth birthday, which sits outside the WHO
-              5–19 tables, or a record still missing a measurement. The Weight and Height Totals count {unclassified === 1 ? "that learner" : "them"};
-              the status columns count classified learners only.
+              BMI or height-for-age status — usually a record still missing a weight, height or date of birth. The Weight and
+              Height Totals count {unclassified === 1 ? "that learner" : "them"}; the status columns count classified learners only.
             </p>
           )}
 

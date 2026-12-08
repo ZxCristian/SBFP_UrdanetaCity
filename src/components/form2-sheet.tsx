@@ -318,8 +318,8 @@ export function Form2Sheet({
       {unclassified > 0 && (
         <p style={{ fontSize: 9, lineHeight: 1.5, color: "#5c4b13", background: "#fff9dc", border: "1px solid #e4d79a", borderRadius: 3, padding: "5px 8px", marginTop: 10 }}>
           {unclassified} learner{unclassified === 1 ? "" : "s"} in this period {unclassified === 1 ? "has" : "have"} no
-          WHO 5–19 status — a learner weighed before her fifth birthday is outside the 5–19 reference tables. The Weight and
-          Height Totals count {unclassified === 1 ? "that learner" : "them"}; the status columns do not.
+          WHO 5–19 status — a record still missing a weight, height or date of birth. The Weight and Height Totals count
+          {unclassified === 1 ? " that learner" : " them"}; the status columns do not.
         </p>
       )}
 

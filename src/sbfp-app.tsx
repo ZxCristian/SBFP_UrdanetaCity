@@ -42,8 +42,9 @@ import {
   PERIODS,
   ageLabel,
   calcBMI,
-  classifyBMI,
   classifyBeneficiary,
+  classifyBMI,
+  classifyFromMeasurements,
   classifyHFA,
   computeAge,
   defaultsToNotPregnant,
@@ -2114,12 +2115,35 @@ function Analytics({ students, school }: { students:Student[]; school:School }) 
     );
   }, [students, cohort, spedSchool]);
 
-  const uniqAll = uniqueStudents(filtered);
+  /**
+   * Every learner read against the WHO tables. A record saved without a status
+   * is usually one weighed before her fifth birthday, outside the 5–19 tables;
+   * her own measurements are read at the tables' age band (a four-year-old as a
+   * five-year-old), so she lands in a status column instead of dropping out of
+   * the counts below.
+   */
+  const classified = useMemo(
+    () => filtered.map(s => {
+      if (s.bmiStatus && s.hfaStatus) return s;
+      const measured = classifyFromMeasurements(s);
+      return {
+        ...s,
+        bmiStatus: s.bmiStatus || measured.bmi,
+        hfaStatus: s.hfaStatus || measured.hfa,
+      };
+    }),
+    [filtered],
+  );
+
+  const uniqAll = uniqueStudents(classified);
   const periodData = PERIODS.map(p => {
-    const pe = filtered.filter(s=>s.period===p);
+    // Unique students, so the status slices always add up to the period total.
+    const pe = uniqueStudents(classified.filter(s=>s.period===p));
     return {
       period: p,
-      total: uniqueCount(pe),
+      total: pe.length,
+      bmiMissing: pe.filter(s => !s.bmiStatus).length,
+      hfaMissing: pe.filter(s => !s.hfaStatus).length,
       bmi: BMI_STATUSES.map(st => ({ st, n: pe.filter(s => s.bmiStatus === st).length, c: t.bmi[st] })),
       hfa: HFA_STATUSES.map(st => ({ st, n: pe.filter(s => s.hfaStatus === st).length, c: t.hfa[st] })),
     };
@@ -2127,6 +2151,8 @@ function Analytics({ students, school }: { students:Student[]; school:School }) 
   const maxTotal = Math.max(...periodData.map(d=>d.total),1);
   const allBMI = BMI_STATUSES.map(st=>({ label:st, val:uniqAll.filter(s=>s.bmiStatus===st).length, color:t.bmi[st] }));
   const allHFA = HFA_STATUSES.map(st=>({ label:st, val:uniqAll.filter(s=>s.hfaStatus===st).length, color:t.hfa[st] }));
+  const bmiMissing = uniqAll.filter(s => !s.bmiStatus).length;
+  const hfaMissing = uniqAll.filter(s => !s.hfaStatus).length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -2164,7 +2190,10 @@ function Analytics({ students, school }: { students:Student[]; school:School }) 
         </div>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-px" style={{ background:t.border }}>
-        {[{title:"BMI Distribution",cats:allBMI},{title:"HFA Distribution",cats:allHFA}].map(({title,cats})=>{
+        {[
+          { title:"BMI Distribution", cats: bmiMissing ? [...allBMI, { label:"No WHO status", val:bmiMissing, color:t.faint }] : allBMI },
+          { title:"HFA Distribution", cats: hfaMissing ? [...allHFA, { label:"No WHO status", val:hfaMissing, color:t.faint }] : allHFA },
+        ].map(({title,cats})=>{
           const total = cats.reduce((s,c)=>s+c.val,0)||1;
           return (
             <div key={title} style={{ border:`1px solid ${t.border}`, background:t.surface }} className="p-5">
@@ -2188,7 +2217,7 @@ function Analytics({ students, school }: { students:Student[]; school:School }) 
           return (
             <div key={`bmi-${d.period}`} style={{ border:`1px solid ${t.border}`, background:t.surface }} className="p-4">
               <div className="text-[9px] tracking-widest uppercase mb-3" style={{ color:t.period[d.period] }}>{d.period} — BMI</div>
-              {d.bmi.map(b=>(
+              {[...d.bmi, ...(d.bmiMissing ? [{ st:"No WHO status", n:d.bmiMissing, c:t.faint }] : [])].map(b=>(
                 <div key={b.st} className="flex items-center gap-2 mb-1.5">
                   <span className="text-[9px] w-20 truncate" style={{ color:t.dim }}>{b.st}</span>
                   <div className="flex-1 h-0.5 rounded-full overflow-hidden" style={{ background:t.border }}>
@@ -2207,7 +2236,7 @@ function Analytics({ students, school }: { students:Student[]; school:School }) 
           return (
             <div key={`hfa-${d.period}`} style={{ border:`1px solid ${t.border}`, background:t.surface }} className="p-4">
               <div className="text-[9px] tracking-widest uppercase mb-3" style={{ color:t.period[d.period] }}>{d.period} — HFA</div>
-              {d.hfa.map(h=>(
+              {[...d.hfa, ...(d.hfaMissing ? [{ st:"No WHO status", n:d.hfaMissing, c:t.faint }] : [])].map(h=>(
                 <div key={h.st} className="flex items-center gap-2 mb-1.5">
                   <span className="text-[9px] w-20 truncate" style={{ color:t.dim }}>{h.st}</span>
                   <div className="flex-1 h-0.5 rounded-full overflow-hidden" style={{ background:t.border }}>
