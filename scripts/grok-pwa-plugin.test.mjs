@@ -316,10 +316,13 @@ test("vercel Host without a public hostname emits no og:image", () => {
 });
 
 test("emits og:image for a public host and prefers a custom card", () => {
+  // A workspace without public/og.jpg: this app ships one, and a real disk
+  // would otherwise turn the "placeholder" case into the custom card.
   const placeholder = injectGrokPwaHead("<html><head></head></html>", {
     appName: "Wild Race",
     host: "wild-race.grok.me",
     site: { title: "Wild Race" },
+    cwd: bareWorkspace(),
   });
   assert.match(
     placeholder,
@@ -337,9 +340,12 @@ test("emits og:image for a public host and prefers a custom card", () => {
 });
 
 test("placeholder og:image appends site.color when it is 6-digit hex", () => {
+  // Same isolation: site.color only styles the placeholder card, so the
+  // workspace must not carry public/og.jpg.
   const themed = injectGrokPwaHead("<html><head></head></html>", {
     host: "wild-race.grok.me",
     site: { title: "Wild Race", color: "#FF4D2E" },
+    cwd: bareWorkspace(),
   });
   assert.match(
     themed,
@@ -349,6 +355,7 @@ test("placeholder og:image appends site.color when it is 6-digit hex", () => {
   const invalid = injectGrokPwaHead("<html><head></head></html>", {
     host: "wild-race.grok.me",
     site: { title: "Wild Race", color: "red" },
+    cwd: bareWorkspace(),
   });
   assert.doesNotMatch(invalid, /color=/);
 

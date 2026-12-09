@@ -77,6 +77,7 @@ import { useStripCredentialQuery } from "@/lib/credential-url";
 import { useAccess } from "@/lib/use-access";
 import type { Access } from "@/lib/use-access";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { CookieNotice } from "@/components/cookie-notice";
 import { Form2Sheet } from "@/components/form2-sheet";
 import { manualTotal, useForm2Extras } from "@/lib/use-form2-extras";
 import { UserButton } from "@/lib/auth/gates";
@@ -103,7 +104,9 @@ const C = {
   dim: "#616b78",
   navy: "#123a6b",
   navySoft: "#e7edf6",
-  gold: "#a9761a",
+  // Dark enough for small text: 5.0:1 on the paper background and 5.7:1 with
+  // white on it (the old #a9761a was 3.5:1 — under the 4.5:1 AA minimum).
+  gold: "#8b5e0e",
   goldSoft: "#fbf3e2",
   good: "#1c7a4a",
   goodSoft: "#e6f3ec",
@@ -648,8 +651,20 @@ function TeacherSignIn({ notice }: { notice?: ReactNode }) {
             for your school's sign-in email and temporary password.
           </div>
 
-          <div style={{ fontSize: 12, color: C.dim, marginTop: 18 }}>
-            One account per school, for every school in the division.
+          <div style={{ fontSize: 12, color: C.dim, marginTop: 18, lineHeight: 1.6 }}>
+            One account per school, for every school in the division. New here? Read the{" "}
+            <a href="/guide" style={{ color: C.navy }}>
+              short guide
+            </a>
+            , the{" "}
+            <a href="/privacy" style={{ color: C.navy }}>
+              Privacy Notice
+            </a>{" "}
+            or the{" "}
+            <a href="/terms" style={{ color: C.navy }}>
+              Terms of Use
+            </a>
+            .
           </div>
         </div>
 
@@ -729,6 +744,7 @@ function TeacherSignIn({ notice }: { notice?: ReactNode }) {
           </p>
         </div>
       </div>
+      <CookieNotice />
     </div>
   );
 }
@@ -2617,6 +2633,17 @@ export default function TeacherApp({ resetToken }: { resetToken?: string } = {})
             <span>
               SBFP School Portal · one account per school · saved to the division's records server
             </span>
+            <nav aria-label="Information pages" className="flex items-center gap-3 flex-wrap">
+              <a href="/guide" style={{ color: C.navy, textDecoration: "none" }}>
+                Guide
+              </a>
+              <a href="/privacy" style={{ color: C.navy, textDecoration: "none" }}>
+                Privacy
+              </a>
+              <a href="/terms" style={{ color: C.navy, textDecoration: "none" }}>
+                Terms
+              </a>
+            </nav>
           </footer>
         </main>
       )}

@@ -12,8 +12,11 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/Admin'
 import { Route as SchoolPortalRouteImport } from './routes/SchoolPortal'
+import { Route as GuideRouteImport } from './routes/guide'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as TeacherRouteImport } from './routes/teacher'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiKeepAliveRouteImport } from './routes/api/keep-alive'
 import { Route as ApiKeepAliveDailyRouteImport } from './routes/api/keep-alive-daily'
@@ -34,14 +37,29 @@ const SchoolPortalRoute = SchoolPortalRouteImport.update({
   path: '/SchoolPortal',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GuideRoute = GuideRouteImport.update({
+  id: '/guide',
+  path: '/guide',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TeacherRoute = TeacherRouteImport.update({
   id: '/teacher',
   path: '/teacher',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
@@ -69,8 +87,11 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/Admin': typeof AdminRoute
   '/SchoolPortal': typeof SchoolPortalRoute
+  '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
+  '/privacy': typeof PrivacyRoute
   '/teacher': typeof TeacherRoute
+  '/terms': typeof TermsRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/keep-alive': typeof ApiKeepAliveRoute
   '/api/keep-alive-daily': typeof ApiKeepAliveDailyRoute
@@ -80,8 +101,11 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/Admin': typeof AdminRoute
   '/SchoolPortal': typeof SchoolPortalRoute
+  '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
+  '/privacy': typeof PrivacyRoute
   '/teacher': typeof TeacherRoute
+  '/terms': typeof TermsRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/keep-alive': typeof ApiKeepAliveRoute
   '/api/keep-alive-daily': typeof ApiKeepAliveDailyRoute
@@ -92,8 +116,11 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/Admin': typeof AdminRoute
   '/SchoolPortal': typeof SchoolPortalRoute
+  '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
+  '/privacy': typeof PrivacyRoute
   '/teacher': typeof TeacherRoute
+  '/terms': typeof TermsRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/keep-alive': typeof ApiKeepAliveRoute
   '/api/keep-alive-daily': typeof ApiKeepAliveDailyRoute
@@ -105,8 +132,11 @@ export interface FileRouteTypes {
     | '/'
     | '/Admin'
     | '/SchoolPortal'
+    | '/guide'
     | '/login'
+    | '/privacy'
     | '/teacher'
+    | '/terms'
     | '/api/client-error'
     | '/api/keep-alive'
     | '/api/keep-alive-daily'
@@ -116,8 +146,11 @@ export interface FileRouteTypes {
     | '/'
     | '/Admin'
     | '/SchoolPortal'
+    | '/guide'
     | '/login'
+    | '/privacy'
     | '/teacher'
+    | '/terms'
     | '/api/client-error'
     | '/api/keep-alive'
     | '/api/keep-alive-daily'
@@ -127,8 +160,11 @@ export interface FileRouteTypes {
     | '/'
     | '/Admin'
     | '/SchoolPortal'
+    | '/guide'
     | '/login'
+    | '/privacy'
     | '/teacher'
+    | '/terms'
     | '/api/client-error'
     | '/api/keep-alive'
     | '/api/keep-alive-daily'
@@ -139,8 +175,11 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
   SchoolPortalRoute: typeof SchoolPortalRoute
+  GuideRoute: typeof GuideRoute
   LoginRoute: typeof LoginRoute
+  PrivacyRoute: typeof PrivacyRoute
   TeacherRoute: typeof TeacherRoute
+  TermsRoute: typeof TermsRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiKeepAliveRoute: typeof ApiKeepAliveRoute
   ApiKeepAliveDailyRoute: typeof ApiKeepAliveDailyRoute
@@ -170,6 +209,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SchoolPortalRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/guide': {
+      id: '/guide'
+      path: '/guide'
+      fullPath: '/guide'
+      preLoaderRoute: typeof GuideRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login': {
       id: '/login'
       path: '/login'
@@ -177,11 +223,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/teacher': {
       id: '/teacher'
       path: '/teacher'
       fullPath: '/teacher'
       preLoaderRoute: typeof TeacherRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/client-error': {
@@ -219,8 +279,11 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
   SchoolPortalRoute: SchoolPortalRoute,
+  GuideRoute: GuideRoute,
   LoginRoute: LoginRoute,
+  PrivacyRoute: PrivacyRoute,
   TeacherRoute: TeacherRoute,
+  TermsRoute: TermsRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiKeepAliveRoute: ApiKeepAliveRoute,
   ApiKeepAliveDailyRoute: ApiKeepAliveDailyRoute,

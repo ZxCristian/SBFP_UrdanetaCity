@@ -41,6 +41,19 @@ export const Route = createFileRoute("/login")({
   component: AdminLogin,
   validateSearch: (search: Record<string, unknown>): LoginSearch =>
     typeof search.reset === "string" && search.reset ? { reset: search.reset } : {},
+  // Without its own head this page wore the root title, "SBFP School Portal",
+  // so a tab opened on the Division sign-in looked like a duplicate of the
+  // School Portal. Its own title and description name the product it opens.
+  head: () => ({
+    meta: [
+      { title: "Division Office sign in · SBFP Division Console" },
+      {
+        name: "description",
+        content:
+          "Sign in to the SBFP Division Console of the Urdaneta City Schools Division Office: master list, Summary Tables, analytics, school accounts and feedback.",
+      },
+    ],
+  }),
 });
 
 // ── Look: the console's own dark, phosphor-green shell ────────────────────────

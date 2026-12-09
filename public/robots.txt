@@ -1,5 +1,12 @@
 # SBFP Urdaneta City — Division Office console and School Portal.
 # The pages behind sign-in hold learner names, birth dates and measurements.
-# Search engines have no reason to index any of it.
+# Only the four public pages may be indexed; every other address is closed to
+# crawlers. The list is in public/sitemap.xml.
 User-agent: *
+Allow: /$
+Allow: /guide
+Allow: /privacy
+Allow: /terms
 Disallow: /
+
+Sitemap: https://sbfpurdanetacity.vercel.app/sitemap.xml
