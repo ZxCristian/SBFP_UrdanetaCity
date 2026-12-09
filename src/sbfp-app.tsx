@@ -1902,16 +1902,18 @@ function TrashPanel({ trash, schools, onRestored }: { trash: TrashedRecord[]; sc
   const [q, setQ] = useState("");
   /** The trash keeps every deleted row for the year, so it is paged. */
   const [page, setPage] = useState(0);
-  const pageSize = 50;
+  /** Rows per page. `Infinity` is the "All" choice: every matching record. */
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const schoolName = (id: string) => schools.find(s => s.id === id)?.name ?? "Unknown school";
   const needle = q.trim().toLowerCase();
   const rows = trash.filter(r =>
     !needle || `${r.name} ${r.gradeLevel} ${r.period} ${schoolName(r.schoolId)}`.toLowerCase().includes(needle),
   );
-  useEffect(() => setPage(0), [q]);
-  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  useEffect(() => setPage(0), [q, pageSize]);
+  const rowsPerPage = Number.isFinite(pageSize) ? pageSize : Math.max(1, rows.length);
+  const pageCount = Math.max(1, Math.ceil(rows.length / rowsPerPage));
   const safePage = Math.min(page, pageCount - 1);
-  const visibleRows = rows.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const visibleRows = rows.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
 
   return (
     <div className="flex flex-col gap-5">
@@ -1922,13 +1924,29 @@ function TrashPanel({ trash, schools, onRestored }: { trash: TrashedRecord[]; sc
             {trash.length} deleted learner record{trash.length === 1 ? "" : "s"} · recoverable until the next school year starts
           </p>
         </div>
-        <input
-          value={q}
-          onChange={e => setQ(e.target.value)}
-          placeholder="Search learner, school or grade…"
-          className="text-sm px-3 py-2 rounded-sm outline-none"
-          style={{ background: t.surface, color: t.text, border: `1px solid ${t.border}`, minWidth: 260 }}
-        />
+        <div className="flex items-center gap-2 flex-wrap">
+          <input
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            placeholder="Search learner, school or grade…"
+            className="text-sm px-3 py-2 rounded-sm outline-none"
+            style={{ background: t.surface, color: t.text, border: `1px solid ${t.border}`, minWidth: 260 }}
+          />
+          <label className="flex items-center gap-1.5 text-xs" style={{ color: t.sub }}>
+            Show
+            <select
+              aria-label="Deleted records per page"
+              value={pageSize === Infinity ? "All" : pageSize}
+              onChange={e => setPageSize(e.target.value === "All" ? Infinity : Number(e.target.value))}
+              className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
+              style={{ background: t.surface, color: t.text, border: `1px solid ${t.border}` }}
+            >
+              {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
+              <option value="All">All</option>
+            </select>
+            records
+          </label>
+        </div>
       </div>
 
       <div style={{ border: `1px solid ${t.border}`, background: t.surface, borderLeft: `3px solid ${t.warning}`, padding: "12px 15px", fontSize: 11.5, lineHeight: 1.6, color: t.sub }}>
@@ -1980,10 +1998,10 @@ function TrashPanel({ trash, schools, onRestored }: { trash: TrashedRecord[]; sc
         </div>
       )}
 
-      {rows.length > pageSize && (
+      {rows.length > rowsPerPage && (
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <span className="text-[11px]" style={{ color: t.sub }}>
-            Showing {safePage * pageSize + 1}–{Math.min(rows.length, (safePage + 1) * pageSize)} of {rows.length} deleted records
+            Showing {safePage * rowsPerPage + 1}–{Math.min(rows.length, (safePage + 1) * rowsPerPage)} of {rows.length} deleted records
           </span>
           <div className="flex items-center gap-2">
             <button type="button" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}
