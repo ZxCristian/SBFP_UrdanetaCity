@@ -23,9 +23,11 @@ import {
 } from "react";
 import {
   BMI_STATUSES,
+  DEFAULT_PAGE_SIZE,
   EMPTY_STUDENT,
   FEEDBACK_CATEGORIES,
   HFA_STATUSES,
+  PAGE_SIZE_OPTIONS,
   PERIODS,
   calcBMI,
   classifyBeneficiary,
@@ -1676,7 +1678,8 @@ function MyRecords({
   const [cohort, setCohort] = useState<"All" | "Regular" | "SPED">("All");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
-  const pageSize = 200;
+  /** Rows per page. `Infinity` is the "All" choice: every filtered record. */
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   /** The record the teacher asked to delete — nothing is removed until she confirms. */
   const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -1696,10 +1699,11 @@ function MyRecords({
     (!spedSchool || cohort === "All" ? true : cohort === "SPED" ? isSpedGrade(r.gradeLevel) : !isSpedGrade(r.gradeLevel)) &&
     (!needle || `${r.name} ${r.gradeLevel} ${r.bmiStatus} ${r.hfaStatus}`.toLowerCase().includes(needle)),
   );
-  useEffect(() => setPage(0), [period, cohort, q]);
-  const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
+  useEffect(() => setPage(0), [period, cohort, q, pageSize]);
+  const rowsPerPage = Number.isFinite(pageSize) ? pageSize : Math.max(1, visible.length);
+  const pageCount = Math.max(1, Math.ceil(visible.length / rowsPerPage));
   const safePage = Math.min(page, pageCount - 1);
-  const visiblePage = visible.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const visiblePage = visible.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
 
   /**
    * SBFP Form 1A — the master list, with the same header block, columns and
@@ -1833,6 +1837,20 @@ function MyRecords({
             {p}
           </button>
         ))}
+        <label className="flex items-center gap-1.5 text-xs" style={{ color: C.dim }}>
+          Show
+          <select
+            aria-label="Records per page"
+            value={pageSize === Infinity ? "All" : pageSize}
+            onChange={e => setPageSize(e.target.value === "All" ? Infinity : Number(e.target.value))}
+            className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
+            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}` }}
+          >
+            {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
+            <option value="All">All</option>
+          </select>
+          records
+        </label>
       </div>
 
       {exportError && (
@@ -1889,7 +1907,7 @@ function MyRecords({
                   onMouseEnter={e => (e.currentTarget.style.background = "#faf8f1")}
                   onMouseLeave={e => (e.currentTarget.style.background = gradeBreak ? C.surface2 : "transparent")}
                 >
-                  {td(safePage * pageSize + idx + 1, { mono: true, color: C.dim })}
+                  {td(safePage * rowsPerPage + idx + 1, { mono: true, color: C.dim })}
                   <td className="px-2 py-2 text-left font-medium" style={{ color: C.text, borderRight: `1px solid ${C.surface2}`, whiteSpace: "nowrap" }}>{s.name || "—"}</td>
                   {td(s.sex)}
                   {td(s.gradeLevel)}
@@ -1960,10 +1978,10 @@ function MyRecords({
         </table>
       </div>
 
-      {visible.length > pageSize && (
+      {visible.length > rowsPerPage && (
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <span className="text-[11px]" style={{ color: C.dim }}>
-            Showing {safePage * pageSize + 1}–{Math.min(visible.length, (safePage + 1) * pageSize)} of {visible.length} filtered records
+            Showing {safePage * rowsPerPage + 1}–{Math.min(visible.length, (safePage + 1) * rowsPerPage)} of {visible.length} filtered records
           </span>
           <div className="flex items-center gap-2">
             <button type="button" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}

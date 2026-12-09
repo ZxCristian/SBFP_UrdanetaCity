@@ -190,6 +190,13 @@ const ES_GRADES_WITH_SPED: GradeLevel[] = [
 ];
 const HS_GRADES: GradeLevel[] = ["Grade 7","Grade 8","Grade 9","Grade 10","Grade 11","Grade 12"];
 export const PERIODS: Period[] = ["Baseline","Midline","Endline"];
+/**
+ * Rows a records table can show per page. Both record lists add an "All"
+ * choice after these, which shows every filtered row at once.
+ */
+export const PAGE_SIZE_OPTIONS = [5, 10, 25, 50, 100] as const;
+/** Default rows per page for a records table. */
+export const DEFAULT_PAGE_SIZE = 50;
 export const BMI_STATUSES: BMIStatus[] = ["Severely Wasted","Wasted","Normal","Overweight","Obese"];
 export const HFA_STATUSES: HFAStatus[] = ["Severely Stunted","Stunted","Normal","Tall"];
 export const SPED_SCHOOL_ID = "es44";

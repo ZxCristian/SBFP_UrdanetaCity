@@ -33,12 +33,14 @@ import { ImportLearnersDialog } from "@/components/import-learners-dialog";
 import { manualTotal, useForm2Extras } from "@/lib/use-form2-extras";
 import {
   BMI_STATUSES,
+  DEFAULT_PAGE_SIZE,
   EMPTY_FORM_DETAILS,
   EMPTY_STUDENT,
   FEEDBACK_CATEGORIES,
   FEEDBACK_STATUSES,
   FORM_DETAIL_FIELDS,
   HFA_STATUSES,
+  PAGE_SIZE_OPTIONS,
   PERIODS,
   ageLabel,
   calcBMI,
@@ -1643,7 +1645,8 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
   const [exporting, setExporting] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-  const pageSize = 200;
+  /** Rows per page. `Infinity` is the "All" choice: every filtered record. */
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   /** The learner whose ✕ was clicked — nothing is removed until this is confirmed. */
   const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
 
@@ -1661,10 +1664,11 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
     });
     return sortRecords(list);
   }, [students, period, search, cohortFilter]);
-  useEffect(() => setPage(0), [period, search, cohortFilter]);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  useEffect(() => setPage(0), [period, search, cohortFilter, pageSize]);
+  const rowsPerPage = Number.isFinite(pageSize) ? pageSize : Math.max(1, filtered.length);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / rowsPerPage));
   const safePage = Math.min(page, pageCount - 1);
-  const visiblePage = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const visiblePage = filtered.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
 
   const del = (id: string) => setStudents(students.filter(s => s.id !== id));
   const th: CSSProperties = {
@@ -1736,6 +1740,20 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
             {p}
           </button>
         ))}
+        <label className="flex items-center gap-1.5 text-xs" style={{ color: t.sub }}>
+          Show
+          <select
+            aria-label="Records per page"
+            value={pageSize === Infinity ? "All" : pageSize}
+            onChange={e => setPageSize(e.target.value === "All" ? Infinity : Number(e.target.value))}
+            className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
+            style={{ background: t.surface, color: t.text, border: `1px solid ${t.border}` }}
+          >
+            {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
+            <option value="All">All</option>
+          </select>
+          records
+        </label>
       </div>
       <p className="text-[10px] md:hidden -mb-2" style={{ color: t.sub }}>
         Swipe the table sideways to see every column →
@@ -1781,7 +1799,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
                   }}
                   onMouseEnter={e => (e.currentTarget.style.background = t.hover)}
                   onMouseLeave={e => (e.currentTarget.style.background = gradeBreak ? t.surfaceDeep : "transparent")}>
-                  {td(safePage * pageSize + idx + 1, { mono: true, color: t.dim })}
+                  {td(safePage * rowsPerPage + idx + 1, { mono: true, color: t.dim })}
                   <td className="px-2 py-2 text-left font-medium" style={{ color: t.text, borderRight: `1px solid ${t.surfaceDeep}`, whiteSpace: "nowrap" }}>{s.name || "—"}</td>
                   {td(s.sex)}
                   {td(s.gradeLevel)}
@@ -1834,10 +1852,10 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
         </table>
       </div>
 
-      {filtered.length > pageSize && (
+      {filtered.length > rowsPerPage && (
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <span className="text-[11px]" style={{ color: t.sub }}>
-            Showing {safePage * pageSize + 1}–{Math.min(filtered.length, (safePage + 1) * pageSize)} of {filtered.length} filtered records
+            Showing {safePage * rowsPerPage + 1}–{Math.min(filtered.length, (safePage + 1) * rowsPerPage)} of {filtered.length} filtered records
           </span>
           <div className="flex items-center gap-2">
             <button type="button" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}
