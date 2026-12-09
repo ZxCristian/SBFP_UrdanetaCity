@@ -121,7 +121,8 @@ export function LegalPage({
         <p style={{ fontSize: 14.5, color: C.sub, marginTop: 10, lineHeight: 1.65 }}>{lede}</p>
         <p style={{ fontSize: 12, color: C.dim, marginTop: 8 }}>Last updated: {updated}</p>
 
-        <div className="flex flex-col gap-4 mt-6">
+        {sections.length > 0 && (
+          <div className="flex flex-col gap-4 mt-6">
           {sections.map((section) => (
             <section key={section.heading} style={portalCard}>
               <h2 style={{ fontSize: 15.5, fontWeight: 600 }}>{section.heading}</h2>
@@ -141,7 +142,8 @@ export function LegalPage({
               )}
             </section>
           ))}
-        </div>
+          </div>
+        )}
 
         {children}
 

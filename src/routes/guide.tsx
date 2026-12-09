@@ -31,7 +31,7 @@ const STEPS: { title: string; body: string; tab: string }[] = [
   },
   {
     title: "Sign in and change the password",
-    body: "Open the School Portal and sign in with the email and temporary password. Then set a password only you know.",
+    body: "Open the School Portal and sign in with the email and temporary password. Then set a password only you know. If the school loses its password, ask the Technical Assistant of the School-Based Feeding Program for a new temporary password.",
     tab: "My Profile → Account",
   },
   {

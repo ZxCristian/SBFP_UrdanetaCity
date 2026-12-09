@@ -60,8 +60,6 @@ function PrivacyPage() {
           bullets: [
             "The account of the school that encoded the record.",
             "The Division Office account, which reads every school's records for the division's report.",
-            "The hosting provider (Vercel) and the database that stores the records, as the technical operators of the site.",
-            "The email provider (Mailjet), which delivers a password-reset message when one is requested.",
           ],
           paragraphs: ["No other person or organisation is given the data."],
         },
