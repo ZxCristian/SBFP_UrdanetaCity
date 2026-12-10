@@ -12,7 +12,7 @@
  * The sheet keeps its own paper colours in both portals, so what a teacher sees
  * is exactly what the Division Office sees and what the .xlsx export prints.
  */
-import { useEffect, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import type { Period, School, SummaryMatrixRow } from "@/lib/sbfp-shared";
 import {
   FORM2_NOTE,
@@ -26,6 +26,46 @@ import { formatSchoolYear } from "@/lib/sbfp-years";
 
 export type Form2Row = SummaryMatrixRow;
 export type ExtraPatch = { atRisk?: number; ips?: number };
+
+/** Form 2's weight and height columns, in printed order; each list ends in its Total. */
+const WEIGHT_COLUMNS = ["Severely Wasted", "Wasted", "Normal", "Overweight + Obese", "Total"];
+const HEIGHT_COLUMNS = ["Severely Stunted", "Stunted", "Normal", "Tall", "Total"];
+
+/** One Form 2 figure: a printed column, and the number under it. */
+type Form2Cell = {
+  group: string;
+  label: string;
+  value: number;
+  /** A column typed straight into the paper rather than counted from records. */
+  manual?: "atRisk" | "ips";
+};
+
+/**
+ * One sex row, column by column, in the sheet's printed order. The desktop table
+ * prints this list across a line; a phone prints the same list down the page, one
+ * grade level at a time. Both read this function, so the figures cannot drift.
+ */
+function rowCells(row: Form2Row): Form2Cell[] {
+  const weight = [row.bmi[0] ?? 0, row.bmi[1] ?? 0, row.bmi[2] ?? 0, (row.bmi[3] ?? 0) + (row.bmi[4] ?? 0)];
+  weight.push(weight.reduce((a, b) => a + b, 0) + row.bmiUnclassified);
+  const height = [row.hfa[0] ?? 0, row.hfa[1] ?? 0, row.hfa[2] ?? 0, row.hfa[3] ?? 0];
+  height.push(height.reduce((a, b) => a + b, 0) + row.hfaUnclassified);
+  const secondary: Form2Cell[] = [
+    // FORM2_SECONDARY, in printed order, with the shortest label a phone can print.
+    { group: "Secondary targets", label: "Pregnant / 0–1 yr-old child", value: row.pregnantYoung },
+    { group: "Secondary targets", label: "At risk of dropping out", value: row.atRisk, manual: "atRisk" },
+    { group: "Secondary targets", label: "Stunted learners", value: (row.hfa[0] ?? 0) + (row.hfa[1] ?? 0) },
+    { group: "Secondary targets", label: "Indigenous Peoples (IPs)", value: row.ips, manual: "ips" },
+    { group: "Secondary targets", label: "Dewormed", value: row.dewormed },
+    { group: "Secondary targets", label: "4Ps beneficiaries", value: row.fourPs },
+    { group: "Secondary targets", label: "Previous-year beneficiaries", value: row.sbfp },
+  ];
+  return [
+    ...weight.map((value, i) => ({ group: "Weight", label: WEIGHT_COLUMNS[i], value })),
+    ...height.map((value, i) => ({ group: "Height", label: HEIGHT_COLUMNS[i], value })),
+    ...secondary,
+  ];
+}
 
 function PaperField({ text, value }: { text: string; value: string }) {
   return (
@@ -142,55 +182,71 @@ export function Form2Sheet({
   const unclassified =
     rows.find((row) => row.grade === "GRAND TOTAL" && row.sex === "Total")?.bmiUnclassified ?? 0;
 
+  const phoneTh: CSSProperties = {
+    border,
+    padding: "3px 2px",
+    fontSize: 9,
+    fontWeight: 700,
+    background: "#f3f4f1",
+    color: "#333",
+    textAlign: "center",
+  };
+  const phoneGroup: CSSProperties = {
+    border,
+    padding: "4px 6px",
+    fontSize: 8.5,
+    fontWeight: 700,
+    letterSpacing: "0.04em",
+    textTransform: "uppercase",
+    background: "#f7f7f3",
+    color: "#444",
+  };
+  const phoneLabel: CSSProperties = {
+    border,
+    padding: "4px 6px",
+    fontSize: 10,
+    lineHeight: 1.25,
+    textAlign: "left",
+    color: "#111",
+  };
+  const phoneCell: CSSProperties = {
+    border,
+    padding: "3px 2px",
+    fontSize: 10.5,
+    textAlign: "center",
+    color: "#111",
+  };
+
+  /** The row's columns as the sheet prints them, plus the feeding date every row repeats. */
   const cells = (row: Form2Row) => {
-    const weight = [
-      row.bmi[0] ?? 0,
-      row.bmi[1] ?? 0,
-      row.bmi[2] ?? 0,
-      (row.bmi[3] ?? 0) + (row.bmi[4] ?? 0),
-    ];
-    const weightTotal = weight.reduce((a, b) => a + b, 0) + row.bmiUnclassified;
-    const height = [row.hfa[0] ?? 0, row.hfa[1] ?? 0, row.hfa[2] ?? 0, row.hfa[3] ?? 0];
-    const heightTotal = height.reduce((a, b) => a + b, 0) + row.hfaUnclassified;
-    const stunted = (row.hfa[0] ?? 0) + (row.hfa[1] ?? 0);
-    const isGrand = row.grade === "GRAND TOTAL";
-    const editable = !isGrand && row.sex !== "Total" && Boolean(onExtraChange);
-    const change = (patch: ExtraPatch) => {
-      if (editable && row.sex !== "Total") onExtraChange?.(row.grade, row.sex, patch);
-    };
+    const sex = row.sex === "Total" ? null : row.sex;
+    const editable = row.grade !== "GRAND TOTAL" && sex !== null && Boolean(onExtraChange);
     return (
       <>
-        {weight.map((n, i) => <td key={`w${i}`} style={td}>{n}</td>)}
-        <td style={{ ...td, fontWeight: 700 }}>{weightTotal}</td>
-        {height.map((n, i) => <td key={`h${i}`} style={td}>{n}</td>)}
-        <td style={{ ...td, fontWeight: 700 }}>{heightTotal}</td>
-        <td style={td}>{row.pregnantYoung}</td>
-        <td style={{ ...td, padding: "2px 3px" }}>
-          {editable ? (
-            <EditableCount
-              value={row.atRisk}
-              label={`Pupils at risk of dropping out, ${row.grade}, ${row.sex === "M" ? "male" : "female"}`}
-              onChange={(atRisk) => change({ atRisk })}
-            />
-          ) : (
-            row.atRisk
-          )}
-        </td>
-        <td style={td}>{stunted}</td>
-        <td style={{ ...td, padding: "2px 3px" }}>
-          {editable ? (
-            <EditableCount
-              value={row.ips}
-              label={`Indigenous Peoples, ${row.grade}, ${row.sex === "M" ? "male" : "female"}`}
-              onChange={(ips) => change({ ips })}
-            />
-          ) : (
-            row.ips
-          )}
-        </td>
-        <td style={td}>{row.dewormed}</td>
-        <td style={td}>{row.fourPs}</td>
-        <td style={td}>{row.sbfp}</td>
+        {rowCells(row).map((cell) => (
+          <td
+            key={`${cell.group}-${cell.label}`}
+            style={{
+              ...td,
+              ...(cell.label === "Total" ? { fontWeight: 700 } : null),
+              ...(cell.manual ? { padding: "2px 3px" } : null),
+            }}
+          >
+            {cell.manual && editable && sex ? (
+              <EditableCount
+                value={cell.value}
+                label={`${
+                  cell.manual === "atRisk" ? "Pupils at risk of dropping out" : "Indigenous Peoples (IPs)"
+                }, ${row.grade}, ${sex === "M" ? "male" : "female"}`}
+                onChange={(next) =>
+                  onExtraChange?.(row.grade, sex, cell.manual === "atRisk" ? { atRisk: next } : { ips: next })
+                }
+              />
+            ) : (
+              cell.value
+            )}
+          </td>
+        ))}
         <td style={{ ...td, fontSize: 9, whiteSpace: "nowrap" }}>{dateStart || "\u00A0"}</td>
       </>
     );
@@ -198,11 +254,11 @@ export function Form2Sheet({
 
   return (
     <div
+      className="form2-paper"
       style={{
         background: "#fffdf8",
         border: "1px solid #d8d4c6",
         borderRadius: 6,
-        padding: "22px 22px 18px",
         boxShadow: "0 1px 3px rgba(27,36,48,0.10)",
         color: "#111",
       }}
@@ -244,7 +300,110 @@ export function Form2Sheet({
         </p>
       )}
 
-      <div className="overflow-x-auto" style={{ marginTop: 14 }}>
+      {/* Phones: the same Form 2 figures, one block per grade level, so no column
+          has to be reached by dragging the sheet sideways. */}
+      <div className="md:hidden" style={{ marginTop: 14 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {rows
+            .reduce<string[]>((acc, r) => (acc.includes(r.grade) ? acc : [...acc, r.grade]), [])
+            .map((grade) => {
+              const group = rows.filter((r) => r.grade === grade);
+              const male = group.find((r) => r.sex === "M");
+              const female = group.find((r) => r.sex === "F");
+              const all = group.find((r) => r.sex === "Total");
+              if (!male || !female || !all) return null;
+              const perSex = { M: rowCells(male), F: rowCells(female), Total: rowCells(all) };
+              const isGrand = grade === "GRAND TOTAL";
+              return (
+                <div
+                  key={grade}
+                  style={{
+                    border: "1px solid #d8d4c6",
+                    borderRadius: 4,
+                    overflow: "hidden",
+                    background: isGrand ? "#f3f6ef" : "#fff",
+                  }}
+                >
+                  <div
+                    style={{
+                      background: isGrand ? "#e2e9db" : "#e9ecef",
+                      padding: "5px 8px",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#111",
+                    }}
+                  >
+                    {grade}
+                  </div>
+                  <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
+                    <colgroup>
+                      <col style={{ width: "46%" }} />
+                      <col style={{ width: "18%" }} />
+                      <col style={{ width: "18%" }} />
+                      <col style={{ width: "18%" }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th style={phoneTh} aria-label="Form 2 figure" />
+                        {(["M", "F", "Total"] as const).map((sex) => (
+                          <th key={sex} scope="col" style={phoneTh}>
+                            {sex}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {perSex.Total.map((cell, i) => (
+                        <Fragment key={`${cell.group}-${cell.label}`}>
+                          {cell.group !== perSex.Total[i - 1]?.group && (
+                            <tr>
+                              <td colSpan={4} style={phoneGroup}>
+                                {cell.group}
+                              </td>
+                            </tr>
+                          )}
+                          <tr>
+                            <td style={phoneLabel}>
+                              {cell.label}
+                              {cell.manual && <span style={{ color: "#8a6d00" }}> ✎</span>}
+                            </td>
+                            {(["M", "F", "Total"] as const).map((sex) => {
+                              const editable = Boolean(cell.manual) && Boolean(onExtraChange) && sex !== "Total" && !isGrand;
+                              return (
+                                <td
+                                  key={sex}
+                                  style={{ ...phoneCell, fontWeight: sex === "Total" || isGrand ? 700 : 400 }}
+                                >
+                                  {editable && cell.manual ? (
+                                    <EditableCount
+                                      value={perSex[sex][i].value}
+                                      label={`${cell.label}, ${grade}, ${sex === "M" ? "male" : "female"}`}
+                                      onChange={(next) =>
+                                        onExtraChange?.(
+                                          grade,
+                                          sex,
+                                          cell.manual === "atRisk" ? { atRisk: next } : { ips: next },
+                                        )
+                                      }
+                                    />
+                                  ) : (
+                                    perSex[sex][i].value
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        </Fragment>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })}
+        </div>
+      </div>
+
+      <div className="hidden md:block overflow-x-auto" style={{ marginTop: 14 }}>
         <table style={{ width: "100%", minWidth: 1460, borderCollapse: "collapse", fontSize: 10.5 }}>
           <thead>
             <tr>
@@ -269,7 +428,7 @@ export function Form2Sheet({
               <th colSpan={5} style={th}>HEIGHT</th>
             </tr>
             <tr>
-              {["Severely Wasted", "Wasted", "Normal", "Overweight + Obese", "Total", "Severely Stunted", "Stunted", "Normal", "Tall", "Total"].map((h, i) => (
+              {[...WEIGHT_COLUMNS, ...HEIGHT_COLUMNS].map((h, i) => (
                 <th key={`${h}${i}`} style={{ ...th, fontSize: 8, width: i === 4 || i === 9 ? 46 : 58 }}>
                   {h}
                 </th>

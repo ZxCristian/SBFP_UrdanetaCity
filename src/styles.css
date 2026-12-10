@@ -25,6 +25,21 @@ html {
   overscroll-behavior-x: contain;
 }
 
+/*
+ * SBFP Form 2 paper. It prints landscape, so a desktop keeps the wide margins;
+ * on a phone the sheet is rebuilt one grade level at a time and the margins
+ * hand their width back to the figures.
+ */
+.form2-paper {
+  padding: 22px 22px 18px;
+}
+
+@media (max-width: 767px) {
+  .form2-paper {
+    padding: 14px 10px 12px;
+  }
+}
+
 @media (pointer: coarse) {
   main button:not(:disabled),
   main [role="button"],
@@ -99,7 +114,7 @@ html {
   border: 1px solid #232323;
   background: #080808;
   color: #e2e2e2;
-  font-family: 'Outfit', system-ui, sans-serif;
+  font-family: "Outfit", system-ui, sans-serif;
   outline: none;
 }
 

@@ -1546,7 +1546,7 @@ function DataEntry({
           <Field text="Height (cm)">
             <input type="number" step="0.1" min={1} max={250} required value={form.height} onChange={e => set("height", e.target.value)} placeholder="e.g. 118.0" style={control} />
           </Field>
-          <Field text={`BMI ${ageYears >= 6 ? "(auto)" : "(6 y.o.+)"}`}>
+          <Field text={`BMI${ageYears >= 6 ? " (auto)" : ""}`}>
             <input
               value={form.bmi}
               readOnly={ageYears >= 6}
@@ -1662,6 +1662,83 @@ function DataEntry({
   );
 }
 
+// ── Table sorting ─────────────────────────────────────────────────────────────
+
+/** Columns a learner table can be sorted by when its head is clicked. */
+type RecordSortKey =
+  | "name" | "grade" | "dob" | "weighed" | "age" | "weight" | "height"
+  | "bmi" | "bmiStatus" | "hfaStatus";
+
+const numOf = (v: string) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : -1;
+};
+/** MM/DD/YYYY → a number that sorts by calendar date. */
+const dateNum = (v: string) => {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v.trim());
+  return m ? Number(m[3]) * 10000 + Number(m[1]) * 100 + Number(m[2]) : 0;
+};
+const ageMonthsOf = (s: Student) =>
+  Math.max(0, numOf(s.ageYears)) * 12 + Math.max(0, numOf(s.ageMonths));
+
+/**
+ * The value a column sorts by. Grade uses the row's place in the default
+ * Kinder → Grade 6 order, so a SPED list keeps its own grade order.
+ */
+const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>): string | number => {
+  switch (key) {
+    case "name": return s.name.toLowerCase();
+    case "grade": return rank.get(s.id) ?? 0;
+    case "dob": return dateNum(s.dateOfBirth);
+    case "weighed": return dateNum(s.dateOfWeighing);
+    case "age": return ageMonthsOf(s);
+    case "weight": return numOf(s.weight);
+    case "height": return numOf(s.height);
+    case "bmi": return numOf(s.bmi);
+    case "bmiStatus": return s.bmiStatus || "";
+    case "hfaStatus": return s.hfaStatus || "";
+  }
+};
+
+/** A table head cell that sorts the rows. Clicking the same head reverses it. */
+function SortTh({ label, active, dir, onClick, rowSpan = 2, className = "px-2 py-2", style, color, activeColor }: {
+  label: ReactNode; active: boolean; dir: 1 | -1; onClick: () => void;
+  rowSpan?: number; className?: string; style?: CSSProperties;
+  color: string; activeColor: string;
+}) {
+  return (
+    <th
+      rowSpan={rowSpan}
+      className={`${className} text-[8px] tracking-widest uppercase`}
+      style={style}
+      aria-sort={active ? (dir === 1 ? "ascending" : "descending") : "none"}
+    >
+      <button
+        type="button"
+        onClick={onClick}
+        title={
+          active
+            ? dir === 1
+              ? "Sorted up. Click again to reverse it."
+              : "Sorted down. Click again to return to the default order."
+            : "Click to sort by this column."
+        }
+        style={{
+          display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 3,
+          background: "transparent", border: "none", padding: 0, cursor: "pointer",
+          fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
+          color: active ? activeColor : color, fontWeight: active ? 700 : 500,
+        }}
+      >
+        <span>{label}</span>
+        <span aria-hidden="true" style={{ opacity: active ? 1 : 0.35 }}>
+          {active ? (dir === 1 ? "▲" : "▼") : "↕"}
+        </span>
+      </button>
+    </th>
+  );
+}
+
 // ── My records ────────────────────────────────────────────────────────────────
 
 function MyRecords({
@@ -1686,6 +1763,8 @@ function MyRecords({
   const [exportError, setExportError] = useState("");
   /** Table text size in px. The A− and A+ buttons change it for bad eyesight. */
   const [tableFont, setTableFont] = useState(10);
+  /** Column the teacher clicked to sort by. `null` keeps the Kinder → Grade 6 order. */
+  const [sort, setSort] = useState<{ key: RecordSortKey; dir: 1 | -1 } | null>(null);
 
   const mine = useMemo(
     () => sortRecords(store.records.filter(r => r.schoolId === school.id)),
@@ -1701,11 +1780,49 @@ function MyRecords({
     (!spedSchool || cohort === "All" ? true : cohort === "SPED" ? isSpedGrade(r.gradeLevel) : !isSpedGrade(r.gradeLevel)) &&
     (!needle || `${r.name} ${r.gradeLevel} ${r.bmiStatus} ${r.hfaStatus}`.toLowerCase().includes(needle)),
   );
-  useEffect(() => setPage(0), [period, cohort, q, pageSize]);
-  const rowsPerPage = Number.isFinite(pageSize) ? pageSize : Math.max(1, visible.length);
-  const pageCount = Math.max(1, Math.ceil(visible.length / rowsPerPage));
+  useEffect(() => setPage(0), [period, cohort, q, pageSize, sort]);
+  /** Where each record sits in the default Kinder → Grade 6 order. */
+  const rank = useMemo(() => {
+    const map = new Map<string, number>();
+    mine.forEach((r, i) => map.set(r.id, i));
+    return map;
+  }, [mine]);
+  /** The filtered records in the order the teacher asked for. */
+  const ordered = useMemo(() => {
+    if (!sort) return visible;
+    const { key, dir } = sort;
+    const byDefault = (a: Student, b: Student) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0);
+    return [...visible].sort((a, b) => {
+      const av = sortValueOf(a, key, rank);
+      const bv = sortValueOf(b, key, rank);
+      const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+      return cmp !== 0 ? cmp * dir : byDefault(a, b);
+    });
+  }, [visible, sort, rank]);
+  /** First click sorts up, second sorts down, third restores the default order. */
+  const toggleSort = (key: RecordSortKey) =>
+    setSort(prev =>
+      prev?.key !== key ? { key, dir: 1 } : prev.dir === 1 ? { key, dir: -1 } : null,
+    );
+  const rowsPerPage = Number.isFinite(pageSize) ? pageSize : Math.max(1, ordered.length);
+  const pageCount = Math.max(1, Math.ceil(ordered.length / rowsPerPage));
   const safePage = Math.min(page, pageCount - 1);
-  const visiblePage = visible.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
+  const visiblePage = ordered.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
+  /** One clickable head cell, in this table's palette. */
+  const sortable = (key: RecordSortKey, label: ReactNode, opts?: { rowSpan?: number; className?: string }) => (
+    <SortTh
+      key={key}
+      label={label}
+      active={sort?.key === key}
+      dir={sort?.dir ?? 1}
+      rowSpan={opts?.rowSpan ?? 2}
+      className={opts?.className ?? "px-2 py-2"}
+      style={th}
+      color={C.dim}
+      activeColor={C.navy}
+      onClick={() => toggleSort(key)}
+    />
+  );
 
   /**
    * SBFP Form 1A — the master list, with the same header block, columns and
@@ -1761,7 +1878,7 @@ function MyRecords({
         <div>
           <h1 className="text-lg font-semibold" style={{ color: C.text }}>My Records</h1>
           <p className="text-xs mt-0.5" style={{ color: C.dim }}>
-            {school.name} · SBFP Form 1A · sorted Kinder → Grade 6 · {uniqueCount(mine)} students · {mine.length} period records
+            {school.name} · SBFP Form 1A · {sort ? "sorted by the column you clicked" : "sorted Kinder → Grade 6 · click a column head to sort"} · {uniqueCount(mine)} students · {mine.length} period records
             {spedSchool && cohort !== "All" ? ` · ${cohort} only` : ""}
           </p>
           <p className="text-[11px] mt-1" style={{ color: C.sub }}>
@@ -1897,15 +2014,15 @@ function MyRecords({
           <thead>
             <tr>
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>No.</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Name</th>
+              {sortable("name", "Name")}
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Sex</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Grade / Section</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Date of Birth<br />(MM/DD/YYYY)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Date of Weighing<br />(MM/DD/YYYY)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Age in Years / Months</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Weight (Kg)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Height (cm)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>BMI for 6 y.o.<br />and above</th>
+              {sortable("grade", "Grade / Section")}
+              {sortable("dob", <>Date of Birth<br />(MM/DD/YYYY)</>)}
+              {sortable("weighed", <>Date of Weighing<br />(MM/DD/YYYY)</>)}
+              {sortable("age", "Age in Years / Months")}
+              {sortable("weight", "Weight (Kg)")}
+              {sortable("height", "Height (cm)")}
+              {sortable("bmi", "BMI")}
               <th colSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase text-center" style={th}>Nutritional Status (NS)</th>
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Classification of<br />Beneficiary</th>
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Pregnant<br />(Yes or No)</th>
@@ -1917,14 +2034,14 @@ function MyRecords({
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={{ ...th, borderRight: "none" }}>Period / Actions</th>
             </tr>
             <tr>
-              <th className="px-2 py-1.5 text-[8px] tracking-widest uppercase text-center" style={th}>BMI-A</th>
-              <th className="px-2 py-1.5 text-[8px] tracking-widest uppercase text-center" style={th}>HFA</th>
+              {sortable("bmiStatus", "BMI-A", { rowSpan: 1, className: "px-2 py-1.5" })}
+              {sortable("hfaStatus", "HFA", { rowSpan: 1, className: "px-2 py-1.5" })}
             </tr>
           </thead>
           <tbody>
             {visiblePage.map((s, idx) => {
               const prev = visiblePage[idx - 1];
-              const gradeBreak = Boolean(prev && prev.gradeLevel !== s.gradeLevel);
+              const gradeBreak = !sort && Boolean(prev && prev.gradeLevel !== s.gradeLevel);
               return (
                 <tr
                   key={s.id}
@@ -2154,7 +2271,8 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
   const [rating, setRating] = useState(5);
   const [message, setMessage] = useState("");
   const [sent, setSent] = useState(false);
-  const [filter, setFilter] = useState<"All" | "New" | "Acknowledged" | "Resolved">("All");
+  /** Reply state: the school cares most about which messages the district answered. */
+  const [filter, setFilter] = useState<"All" | "Waiting" | "Replied">("All");
   const [page, setPage] = useState(0);
   /** Entries per page. `Infinity` is the "All" choice: every sent feedback. */
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
@@ -2163,7 +2281,10 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
     () => store.feedbacks.filter(f => f.schoolId === school.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [store.feedbacks, school.id],
   );
-  const visible = filter === "All" ? mine : mine.filter(f => f.status === filter);
+  const visible =
+    filter === "All"
+      ? mine
+      : mine.filter(f => (filter === "Replied" ? Boolean(f.response) : !f.response));
   const replies = mine.filter(f => f.response).length;
   useEffect(() => setPage(0), [filter, pageSize]);
   const rowsPerPage = Number.isFinite(pageSize) ? pageSize : Math.max(1, visible.length);
@@ -2231,7 +2352,7 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
         subtitle={`${mine.length} sent · ${replies} replied to`}
         action={
           <div className="flex gap-2 flex-wrap">
-            {(["All", "New", "Acknowledged", "Resolved"] as const).map(f => (
+            {(["All", "Waiting", "Replied"] as const).map(f => (
               <button
                 key={f}
                 type="button"
@@ -2269,7 +2390,13 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
       >
         {visible.length === 0 ? (
           <p style={{ fontSize: 13.5, color: C.sub }}>
-            {mine.length === 0 ? "Nothing sent yet. Tell the district office how the feeding program is going." : `No ${filter.toLowerCase()} feedback.`}
+            {mine.length === 0
+              ? "Nothing sent yet. Tell the district office how the feeding program is going."
+              : filter === "Waiting"
+                ? "No feedback is waiting for a reply."
+                : filter === "Replied"
+                  ? "The district office has not replied to anything yet."
+                  : "No feedback yet."}
           </p>
         ) : (
           <div className="flex flex-col gap-3">
