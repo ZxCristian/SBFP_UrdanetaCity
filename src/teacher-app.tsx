@@ -1666,20 +1666,42 @@ function DataEntry({
 
 /** Columns a learner table can be sorted by when its head is clicked. */
 type RecordSortKey =
-  | "name" | "grade" | "dob" | "weighed" | "age" | "weight" | "height"
+  | "name" | "sex" | "grade" | "dob" | "weighed" | "age" | "weight" | "height"
   | "bmi" | "bmiStatus" | "hfaStatus";
 
 const numOf = (v: string) => {
   const n = parseFloat(v);
   return Number.isFinite(n) ? n : -1;
 };
-/** MM/DD/YYYY → a number that sorts by calendar date. */
+/** A stored date (YYYY-MM-DD) or a typed one (MM/DD/YYYY) → a number that sorts by calendar date. */
 const dateNum = (v: string) => {
-  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v.trim());
-  return m ? Number(m[3]) * 10000 + Number(m[1]) * 100 + Number(m[2]) : 0;
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v.trim());
+  if (iso) return Number(iso[1]) * 10000 + Number(iso[2]) * 100 + Number(iso[3]);
+  const mdy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v.trim());
+  return mdy ? Number(mdy[3]) * 10000 + Number(mdy[1]) * 100 + Number(mdy[2]) : 0;
 };
 const ageMonthsOf = (s: Student) =>
   Math.max(0, numOf(s.ageYears)) * 12 + Math.max(0, numOf(s.ageMonths));
+
+/** The printed order of the two status columns: worst first, a blank status last. */
+const BMI_ORDER = ["Severely Wasted", "Wasted", "Normal", "Overweight", "Obese"];
+const HFA_ORDER = ["Severely Stunted", "Stunted", "Normal", "Tall"];
+/** The statuses the BMI and HFA selects offer, in the printed order. */
+const BMI_CHOICES = ["Severely Wasted", "Wasted", "Normal", "Overweight + Obese"];
+const HFA_CHOICES = HFA_ORDER;
+
+/** Where a status sits in a printed order. A blank or unknown status comes last. */
+const statusRank = (value: string, order: string[]) => {
+  const i = order.findIndex(s => value.toLowerCase().startsWith(s.toLowerCase()));
+  return i < 0 ? order.length : i;
+};
+
+/** True when a learner's status is the one picked in the BMI or HFA select. */
+const statusIs = (value: string, pick: string) =>
+  pick !== "All" &&
+  (pick === "Overweight + Obese"
+    ? /overweight|obese/i.test(value)
+    : value.toLowerCase().startsWith(pick.toLowerCase()));
 
 /**
  * The value a column sorts by. Grade uses the row's place in the default
@@ -1695,8 +1717,9 @@ const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>):
     case "weight": return numOf(s.weight);
     case "height": return numOf(s.height);
     case "bmi": return numOf(s.bmi);
-    case "bmiStatus": return s.bmiStatus || "";
-    case "hfaStatus": return s.hfaStatus || "";
+    case "sex": return s.sex || "—";
+    case "bmiStatus": return statusRank(s.bmiStatus, BMI_ORDER);
+    case "hfaStatus": return statusRank(s.hfaStatus, HFA_ORDER);
   }
 };
 
@@ -1765,6 +1788,9 @@ function MyRecords({
   const [tableFont, setTableFont] = useState(10);
   /** Column the teacher clicked to sort by. `null` keeps the Kinder → Grade 6 order. */
   const [sort, setSort] = useState<{ key: RecordSortKey; dir: 1 | -1 } | null>(null);
+  /** A BMI or HFA status the teacher wants to see first. "All" keeps the printed order. */
+  const [bmiPick, setBmiPick] = useState("All");
+  const [hfaPick, setHfaPick] = useState("All");
 
   const mine = useMemo(
     () => sortRecords(store.records.filter(r => r.schoolId === school.id)),
@@ -1780,7 +1806,7 @@ function MyRecords({
     (!spedSchool || cohort === "All" ? true : cohort === "SPED" ? isSpedGrade(r.gradeLevel) : !isSpedGrade(r.gradeLevel)) &&
     (!needle || `${r.name} ${r.gradeLevel} ${r.bmiStatus} ${r.hfaStatus}`.toLowerCase().includes(needle)),
   );
-  useEffect(() => setPage(0), [period, cohort, q, pageSize, sort]);
+  useEffect(() => setPage(0), [period, cohort, q, pageSize, sort, bmiPick, hfaPick]);
   /** Where each record sits in the default Kinder → Grade 6 order. */
   const rank = useMemo(() => {
     const map = new Map<string, number>();
@@ -1789,16 +1815,23 @@ function MyRecords({
   }, [mine]);
   /** The filtered records in the order the teacher asked for. */
   const ordered = useMemo(() => {
-    if (!sort) return visible;
-    const { key, dir } = sort;
     const byDefault = (a: Student, b: Student) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0);
+    /** A learner with the picked BMI or HFA status comes before one without it. */
+    const pinOf = (s: Student) =>
+      (bmiPick === "All" || statusIs(s.bmiStatus, bmiPick) ? 0 : 2) +
+      (hfaPick === "All" || statusIs(s.hfaStatus, hfaPick) ? 0 : 1);
+    if (!sort && bmiPick === "All" && hfaPick === "All") return visible;
     return [...visible].sort((a, b) => {
+      const pin = pinOf(a) - pinOf(b);
+      if (pin !== 0) return pin;
+      if (!sort) return byDefault(a, b);
+      const { key, dir } = sort;
       const av = sortValueOf(a, key, rank);
       const bv = sortValueOf(b, key, rank);
       const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
       return cmp !== 0 ? cmp * dir : byDefault(a, b);
     });
-  }, [visible, sort, rank]);
+  }, [visible, sort, rank, bmiPick, hfaPick]);
   /** First click sorts up, second sorts down, third restores the default order. */
   const toggleSort = (key: RecordSortKey) =>
     setSort(prev =>
@@ -1958,6 +1991,34 @@ function MyRecords({
           </button>
         ))}
         <label className="flex items-center gap-1.5 text-xs" style={{ color: C.dim }}>
+          BMI status
+          <select
+            aria-label="Show this BMI status first"
+            title="Learners with this BMI status are listed first."
+            value={bmiPick}
+            onChange={e => setBmiPick(e.target.value)}
+            className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
+            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}` }}
+          >
+            <option value="All">All</option>
+            {BMI_CHOICES.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-xs" style={{ color: C.dim }}>
+          HFA status
+          <select
+            aria-label="Show this HFA status first"
+            title="Learners with this HFA status are listed first."
+            value={hfaPick}
+            onChange={e => setHfaPick(e.target.value)}
+            className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
+            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}` }}
+          >
+            <option value="All">All</option>
+            {HFA_CHOICES.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-xs" style={{ color: C.dim }}>
           Show
           <select
             aria-label="Records per page"
@@ -2015,7 +2076,7 @@ function MyRecords({
             <tr>
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>No.</th>
               {sortable("name", "Name")}
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Sex</th>
+              {sortable("sex", "Sex")}
               {sortable("grade", "Grade / Section")}
               {sortable("dob", <>Date of Birth<br />(MM/DD/YYYY)</>)}
               {sortable("weighed", <>Date of Weighing<br />(MM/DD/YYYY)</>)}
