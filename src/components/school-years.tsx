@@ -68,23 +68,28 @@ function archivedSummaryRows(
   const inGrade = (grade: string, rowGrade: GradeLevel) =>
     mergeSped ? grade.replace(/^SPED /, "") === rowGrade : grade === rowGrade;
 
-  const classified = rows.map((student) => ({
-    ...student,
-    bmiStatus:
-      student.bmiStatus ||
-      classifyBMI(
-        student.bmi || calcBMI(student.weight, student.height),
-        student.ageYears || computeAge(student.dateOfBirth, student.dateOfWeighing).years,
-        student.sex,
-      ),
-    hfaStatus:
-      student.hfaStatus ||
-      classifyHFA(
-        student.height,
-        student.ageYears || computeAge(student.dateOfBirth, student.dateOfWeighing).years,
-        student.sex,
-      ),
-  }));
+  const classified = rows.map((student) => {
+    // The saved age fields win; an older record without them is read from its
+    // two dates, months included, so a learner under five lands in the WHO
+    // 0–60 month table instead of the five-year row.
+    const age = student.ageYears
+      ? { years: student.ageYears, months: student.ageMonths }
+      : computeAge(student.dateOfBirth, student.dateOfWeighing);
+    return {
+      ...student,
+      bmiStatus:
+        student.bmiStatus ||
+        classifyBMI(
+          student.bmi || calcBMI(student.weight, student.height),
+          age.years,
+          student.sex,
+          age.months,
+        ),
+      hfaStatus:
+        student.hfaStatus ||
+        classifyHFA(student.height, age.years, student.sex, age.months),
+    };
+  });
 
   const extraMap = new Map<string, { atRisk: number; ips: number }>();
   for (const extra of extras) {

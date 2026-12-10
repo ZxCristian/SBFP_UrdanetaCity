@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   EMPTY_STUDENT,
   classifyBeneficiary,
+  classifyHFA,
   computeAge,
   getGrades,
   isSpedSchool,
@@ -100,7 +101,7 @@ describe("tallyRecords", () => {
     assert.equal(all.pregnantYoung, 1);
   });
 
-  it("reads a learner weighed before her fifth birthday at the tables' first year", () => {
+  it("reads a learner weighed before her fifth birthday at her own month", () => {
     const young = {
       ...EMPTY_STUDENT("es44", "Baseline"),
       id: "c", name: "C", sex: "M", gradeLevel: "Kinder",
@@ -112,9 +113,13 @@ describe("tallyRecords", () => {
     assert.equal(counted.learners, 1);
     assert.equal(counted.bmiUnclassified, 0);
     assert.equal(counted.hfaUnclassified, 0);
-    // The age-5 references put 15.00 kg/m² at Normal and 100 cm at Stunted.
+    // The WHO 0–60 month row for 52 months puts 15.00 kg/m² and 100 cm at
+    // Normal. The five-year row calls the same 100 cm Stunted — the bug this
+    // rule fixes, because a four-year-old is shorter than a five-year-old.
     assert.equal(counted.bmi[2], 1);
-    assert.equal(counted.hfa[1], 1);
+    assert.equal(counted.hfa[2], 1);
+    // The switch happens at five years: the 5–19 row calls 100 cm Stunted.
+    assert.equal(classifyHFA("100", "5", "M", "0"), "Stunted");
   });
 
   it("leaves a record with no usable measurement unclassified", () => {

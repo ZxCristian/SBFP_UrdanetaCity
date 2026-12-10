@@ -1350,10 +1350,10 @@ function DataEntry({
       // The computed value (even an empty one) replaces the old status, so a
       // cleared weight or an out-of-range age cannot leave a stale "Normal".
       if ((measuresChanged || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears") && !manualStatus.current.bmi) {
-        next.bmiStatus = classifyBMI(next.bmi || calcBMI(weight, height), next.ageYears, next.sex);
+        next.bmiStatus = classifyBMI(next.bmi || calcBMI(weight, height), next.ageYears, next.sex, next.ageMonths);
       }
       if ((key === "height" || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears") && !manualStatus.current.hfa) {
-        next.hfaStatus = classifyHFA(height, next.ageYears, next.sex);
+        next.hfaStatus = classifyHFA(height, next.ageYears, next.sex, next.ageMonths);
       }
       next.nutritionalStatus = next.bmiStatus;
       if (key !== "classificationOfBeneficiary") {
@@ -1432,8 +1432,8 @@ function DataEntry({
   const autoHint = (() => {
     if (!form.weight || !form.height) return null;
     if (!form.sex) return "Auto status needs the learner's sex — the WHO 2007 tables differ for boys and girls.";
-    if (!form.dateOfBirth) return "Auto status needs the date of birth — the WHO 2007 tables start at age 5.";
-    if (ageYears < 5 || ageYears > 19) return `Age ${ageYears} is outside the WHO 2007 tables (ages 5–19), so set BMI and HFA status by hand.`;
+    if (!form.dateOfBirth) return "Auto status needs the date of birth — the growth tables read the age in years and months.";
+    if (ageYears > 19) return `Age ${ageYears} is above the WHO 2007 tables (ages 5–19), so set BMI and HFA status by hand.`;
     return null;
   })();
 
@@ -1684,6 +1684,8 @@ function MyRecords({
   const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  /** Table text size in px. The A− and A+ buttons change it for bad eyesight. */
+  const [tableFont, setTableFont] = useState(10);
 
   const mine = useMemo(
     () => sortRecords(store.records.filter(r => r.schoolId === school.id)),
@@ -1733,6 +1735,7 @@ function MyRecords({
 
   const th: CSSProperties = {
     color: C.dim,
+    fontSize: Math.max(8, Math.round(tableFont * 0.8)),
     borderRight: `1px solid ${C.border}`,
     borderBottom: `1px solid ${C.border}`,
     background: C.surface2,
@@ -1851,6 +1854,29 @@ function MyRecords({
           </select>
           records
         </label>
+        <span className="flex items-center gap-1 text-xs" style={{ color: C.dim }}>
+          Text size
+          <button
+            type="button"
+            aria-label="Smaller table text"
+            disabled={tableFont <= 8}
+            onClick={() => setTableFont(v => Math.max(8, v - 1))}
+            className="px-2 py-1 text-xs rounded-sm border"
+            style={{ background: C.surface, color: tableFont <= 8 ? C.dim : C.sub, borderColor: C.border, cursor: tableFont <= 8 ? "not-allowed" : "pointer" }}
+          >
+            A−
+          </button>
+          <button
+            type="button"
+            aria-label="Larger table text"
+            disabled={tableFont >= 16}
+            onClick={() => setTableFont(v => Math.min(16, v + 1))}
+            className="px-2 py-1 text-xs rounded-sm border"
+            style={{ background: C.surface, color: tableFont >= 16 ? C.dim : C.sub, borderColor: C.border, cursor: tableFont >= 16 ? "not-allowed" : "pointer" }}
+          >
+            A+
+          </button>
+        </span>
       </div>
 
       {exportError && (
@@ -1864,7 +1890,10 @@ function MyRecords({
       </p>
 
       <div style={{ border: `1px solid ${C.border}`, background: C.surface }} className="overflow-x-auto">
-        <table className="w-full text-[10px] min-w-[1480px] border-collapse">
+        <table
+          className="w-full text-[10px] border-collapse"
+          style={{ fontSize: tableFont, minWidth: Math.round(1480 * tableFont / 10) }}
+        >
           <thead>
             <tr>
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>No.</th>
@@ -2035,12 +2064,36 @@ function TrashScreen({ school }: { school: School }) {
     () => store.trash.filter(r => r.schoolId === school.id),
     [store.trash, school.id],
   );
+  const [page, setPage] = useState(0);
+  /** Rows per page. `Infinity` is the "All" choice: every deleted record. */
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  useEffect(() => setPage(0), [pageSize]);
+  const rowsPerPage = Number.isFinite(pageSize) ? pageSize : Math.max(1, mine.length);
+  const pageCount = Math.max(1, Math.ceil(mine.length / rowsPerPage));
+  const safePage = Math.min(page, pageCount - 1);
+  const visiblePage = mine.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
 
   return (
     <div className="flex flex-col gap-5">
       <Card
         title="Trash"
         subtitle={`${mine.length} deleted record${mine.length === 1 ? "" : "s"} · ${school.name}`}
+        action={mine.length > 0 ? (
+          <label className="flex items-center gap-1.5 text-xs" style={{ color: C.sub }}>
+            Show
+            <select
+              aria-label="Deleted records per page"
+              value={pageSize === Infinity ? "All" : pageSize}
+              onChange={e => setPageSize(e.target.value === "All" ? Infinity : Number(e.target.value))}
+              className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
+              style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}` }}
+            >
+              {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
+              <option value="All">All</option>
+            </select>
+            records
+          </label>
+        ) : undefined}
       >
         <p style={{ fontSize: 12.5, color: C.sub, lineHeight: 1.65, maxWidth: 760 }}>
           Deleted learner records stay here during the current school year, with their measurements intact, so a
@@ -2055,7 +2108,7 @@ function TrashScreen({ school }: { school: School }) {
         </Card>
       ) : (
         <div className="flex flex-col gap-3">
-          {mine.map(r => (
+          {visiblePage.map(r => (
             <div
               key={r.id}
               className="flex flex-col md:flex-row md:items-center gap-3"
@@ -2073,6 +2126,20 @@ function TrashScreen({ school }: { school: School }) {
               <Button small tone="ghost" onClick={() => restoreRecord(r.id)}>Restore</Button>
             </div>
           ))}
+          {mine.length > rowsPerPage && (
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <span className="text-[11px]" style={{ color: C.dim }}>
+                Showing {safePage * rowsPerPage + 1}–{Math.min(mine.length, (safePage + 1) * rowsPerPage)} of {mine.length} deleted records
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}
+                  className="px-3 py-1.5 text-xs rounded-sm border" style={{ borderColor: C.border, color: safePage === 0 ? C.dim : C.sub, background: C.surface, cursor: safePage === 0 ? "not-allowed" : "pointer" }}>← Previous</button>
+                <span className="text-[11px]" style={{ color: C.dim }}>Page {safePage + 1} / {pageCount}</span>
+                <button type="button" disabled={safePage >= pageCount - 1} onClick={() => setPage(safePage + 1)}
+                  className="px-3 py-1.5 text-xs rounded-sm border" style={{ borderColor: C.border, color: safePage >= pageCount - 1 ? C.dim : C.sub, background: C.surface, cursor: safePage >= pageCount - 1 ? "not-allowed" : "pointer" }}>Next →</button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -2088,6 +2155,9 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
   const [message, setMessage] = useState("");
   const [sent, setSent] = useState(false);
   const [filter, setFilter] = useState<"All" | "New" | "Acknowledged" | "Resolved">("All");
+  const [page, setPage] = useState(0);
+  /** Entries per page. `Infinity` is the "All" choice: every sent feedback. */
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const mine = useMemo(
     () => store.feedbacks.filter(f => f.schoolId === school.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -2095,6 +2165,11 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
   );
   const visible = filter === "All" ? mine : mine.filter(f => f.status === filter);
   const replies = mine.filter(f => f.response).length;
+  useEffect(() => setPage(0), [filter, pageSize]);
+  const rowsPerPage = Number.isFinite(pageSize) ? pageSize : Math.max(1, visible.length);
+  const pageCount = Math.max(1, Math.ceil(visible.length / rowsPerPage));
+  const safePage = Math.min(page, pageCount - 1);
+  const visiblePage = visible.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
 
   const submit = () => {
     if (!message.trim()) return;
@@ -2175,6 +2250,20 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
                 {f}
               </button>
             ))}
+            <label className="flex items-center gap-1.5 text-xs" style={{ color: C.sub }}>
+              Show
+              <select
+                aria-label="Feedback per page"
+                value={pageSize === Infinity ? "All" : pageSize}
+                onChange={e => setPageSize(e.target.value === "All" ? Infinity : Number(e.target.value))}
+                className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
+                style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}` }}
+              >
+                {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
+                <option value="All">All</option>
+              </select>
+              entries
+            </label>
           </div>
         }
       >
@@ -2184,7 +2273,7 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
           </p>
         ) : (
           <div className="flex flex-col gap-3">
-            {visible.map(f => (
+            {visiblePage.map(f => (
               <div key={f.id} style={{ border: `1px solid ${C.border}`, borderRadius: 12, padding: 16, background: C.surface2 }}>
                 <div className="flex items-center gap-2 flex-wrap">
                   <Pill text={f.category} tone="navy" />
@@ -2208,6 +2297,20 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
                 )}
               </div>
             ))}
+            {visible.length > rowsPerPage && (
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <span className="text-[11px]" style={{ color: C.dim }}>
+                  Showing {safePage * rowsPerPage + 1}–{Math.min(visible.length, (safePage + 1) * rowsPerPage)} of {visible.length} feedback entries
+                </span>
+                <div className="flex items-center gap-2">
+                  <button type="button" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}
+                    className="px-3 py-1.5 text-xs rounded-sm border" style={{ borderColor: C.border, color: safePage === 0 ? C.dim : C.sub, background: C.surface, cursor: safePage === 0 ? "not-allowed" : "pointer" }}>← Previous</button>
+                  <span className="text-[11px]" style={{ color: C.dim }}>Page {safePage + 1} / {pageCount}</span>
+                  <button type="button" disabled={safePage >= pageCount - 1} onClick={() => setPage(safePage + 1)}
+                    className="px-3 py-1.5 text-xs rounded-sm border" style={{ borderColor: C.border, color: safePage >= pageCount - 1 ? C.dim : C.sub, background: C.surface, cursor: safePage >= pageCount - 1 ? "not-allowed" : "pointer" }}>Next →</button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Card>

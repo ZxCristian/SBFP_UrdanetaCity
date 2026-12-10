@@ -490,9 +490,9 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
 
     const bmi = calcBMI(weight, height);
     const bmiStatus = normalizeBmiStatus(at(row, "bmiStatus")) ||
-      classifyBMI(bmi, ageYears, sex);
+      classifyBMI(bmi, ageYears, sex, ageMonths);
     const hfaStatus = normalizeHfaStatus(at(row, "hfaStatus")) ||
-      classifyHFA(height, ageYears, sex);
+      classifyHFA(height, ageYears, sex, ageMonths);
     const classification = normalizeClassification(at(row, "classification")) ||
       classifyBeneficiary(grade, bmiStatus, hfaStatus);
     const pregnant = mustNotBePregnant(sex) ? "No" : parseYesNo(at(row, "pregnant"));

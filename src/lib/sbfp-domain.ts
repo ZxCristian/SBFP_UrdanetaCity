@@ -11,6 +11,8 @@
  * the browser and the PGlite/Node tests can use it.
  */
 
+import { UNDER5_MONTHS, bmiLMS, hfaLMS, zFromLMS } from "./who-under5.ts";
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 export type GradeLevel =
   |"Kinder"|"Grade 1"|"Grade 2"|"Grade 3"|"Grade 4"|"Grade 5"|"Grade 6"
@@ -395,10 +397,11 @@ export function tallyRecords(
     if (sex !== null && s.sex !== sex) continue;
     if (grade !== null && !inGrade(s.gradeLevel, grade)) continue;
     out.learners += 1;
-    // A stored status always wins. A blank one (a learner weighed before her
-    // fifth birthday, or a record saved before the status was filled in) is
-    // read from her own measurements at the tables' age band, so the row's
-    // status columns add up to the learners the row counts.
+    // A stored status always wins. A blank one (a record saved before the
+    // status was filled in, or one weighed before the status existed) is read
+    // from her own measurements at her own age — the WHO 0–60 month tables
+    // below five years, the 5–19 table from five — so the row's status columns
+    // add up to the learners the row counts.
     const measured = s.bmiStatus && s.hfaStatus ? null : classifyFromMeasurements(s);
     const bmiStatus: BMIStatus = s.bmiStatus || measured?.bmi || "";
     const hfaStatus: HFAStatus = s.hfaStatus || measured?.hfa || "";
@@ -482,10 +485,44 @@ export function computeAge(dob: string, asOf?: string): { years: string; months:
   if (months < 0) { years--; months += 12; }
   return { years: String(years), months: String(months) };
 }
-export function classifyBMI(bmi: string, ageYears: string, sex: string): BMIStatus {
+/**
+ * A whole age in months from the two age fields, or null when the years are
+ * blank. The months are only added when they are a real month count (0–11), so
+ * a stray value cannot move a learner a year or more.
+ */
+function ageInMonths(ageYears: string | number, ageMonths: string | number = ""): number | null {
+  const years = parseInt(String(ageYears ?? "").trim(), 10);
+  if (!Number.isFinite(years) || years < 0) return null;
+  const months = parseInt(String(ageMonths ?? "").trim(), 10);
+  return years * 12 + (Number.isFinite(months) && months >= 0 && months < 12 ? months : 0);
+}
+
+/**
+ * The BMI class for an age. Below five years it reads the WHO 0–60 month table
+ * at the learner's own month, so a four-year-old is not read as a five-year-old.
+ * From five years it uses the 5–19 table, as before.
+ *
+ * The two standards set the upper cut-offs differently: from 5 years,
+ * overweight starts at +1 SD and obesity at +2 SD; below 5, the WHO child
+ * growth standard puts overweight at +2 SD and obesity at +3 SD.
+ */
+export function classifyBMI(bmi: string, ageYears: string, sex: string, ageMonths: string | number = ""): BMIStatus {
   const b = parseFloat(bmi);
+  if (!b) return "";
+  const months = ageInMonths(ageYears, ageMonths);
+  if (months !== null && months < UNDER5_MONTHS) {
+    const lms = bmiLMS(months, sex);
+    if (!lms) return "";
+    const z = zFromLMS(b, lms);
+    if (!Number.isFinite(z)) return "";
+    if (z < -3) return "Severely Wasted";
+    if (z < -2) return "Wasted";
+    if (z <= 2) return "Normal";
+    if (z <= 3) return "Overweight";
+    return "Obese";
+  }
   const ref = bmiReference(ageYears, sex);
-  if (!b || !ref) return "";
+  if (!ref) return "";
   const [med, sd] = ref;
   const z = (b - med) / sd;
   if (z < -3) return "Severely Wasted";
@@ -494,10 +531,28 @@ export function classifyBMI(bmi: string, ageYears: string, sex: string): BMIStat
   if (z <= 2) return "Overweight";
   return "Obese";
 }
-export function classifyHFA(height: string, ageYears: string, sex: string): HFAStatus {
+
+/**
+ * The height class for an age. Below five years it reads the WHO 0–60 month
+ * length (under 2) and height (2 and over) table at the learner's own month.
+ * From five years it uses the 5–19 table, as before.
+ */
+export function classifyHFA(height: string, ageYears: string, sex: string, ageMonths: string | number = ""): HFAStatus {
   const h = parseFloat(height);
+  if (!h) return "";
+  const months = ageInMonths(ageYears, ageMonths);
+  if (months !== null && months < UNDER5_MONTHS) {
+    const lms = hfaLMS(months, sex);
+    if (!lms) return "";
+    const z = zFromLMS(h, lms);
+    if (!Number.isFinite(z)) return "";
+    if (z < -3) return "Severely Stunted";
+    if (z < -2) return "Stunted";
+    if (z <= 2) return "Normal";
+    return "Tall";
+  }
   const ref = hfaReference(ageYears, sex);
-  if (!h || !ref) return "";
+  if (!ref) return "";
   const [med, sd] = ref;
   const z = (h - med) / sd;
   if (z < -3) return "Severely Stunted";
@@ -510,41 +565,54 @@ export function classifyHFA(height: string, ageYears: string, sex: string): HFAS
 export const WHO_MIN_AGE = 5;
 export const WHO_MAX_AGE = 19;
 
-/** A learner's age in whole years at the weighing date, or NaN when unknown. */
-function ageAtWeighing(s: {
-  ageYears?: string; dateOfBirth?: string; dateOfWeighing?: string;
+/**
+ * A learner's age in whole months at the weighing date, or NaN when unknown.
+ * The two dates come first because they give the month; a record that only
+ * carries the printed age fields still works from those.
+ */
+function monthsAtWeighing(s: {
+  ageYears?: string; ageMonths?: string; dateOfBirth?: string; dateOfWeighing?: string;
 }): number {
-  const stored = parseInt(String(s.ageYears ?? "").trim(), 10);
-  if (Number.isFinite(stored) && stored >= 0) return stored;
-  const derived = parseInt(computeAge(s.dateOfBirth ?? "", s.dateOfWeighing).years, 10);
-  return Number.isFinite(derived) && derived >= 0 ? derived : NaN;
+  if (s.dateOfBirth && s.dateOfWeighing) {
+    const age = computeAge(s.dateOfBirth, s.dateOfWeighing);
+    if (age.years !== "") return Number(age.years) * 12 + Number(age.months || 0);
+  }
+  return ageInMonths(s.ageYears ?? "", s.ageMonths ?? "") ?? NaN;
 }
 
 /**
- * The WHO classes a learner's own measurements give, with her age held inside
- * the 5–19 tables.
+ * The WHO classes a learner's own measurements give.
  *
- * A learner weighed before her fifth birthday had no status at encode time —
- * the tables start at five — so she used to drop out of every status column
- * while still counting in the form's learner total. She is read at the table's
- * first year instead (a four-year-old as a five-year-old), and a learner past
- * 19 at its last, so every weighed learner lands in a column. A record with no
- * usable age or measurement still comes back blank.
+ * Below five years the learner is read at her own month in the WHO 0–60 month
+ * tables, so a four-year-old gets a real class instead of the five-year row.
+ * From five years she uses the 5–19 table, held inside its band so a learner
+ * past 19 still lands in a column. A record with no usable age or measurement
+ * comes back blank.
  */
 export function classifyFromMeasurements(s: {
   sex: string;
   ageYears?: string;
+  ageMonths?: string;
   dateOfBirth?: string;
   dateOfWeighing?: string;
   weight?: string;
   height?: string;
   bmi?: string;
 }): { bmi: BMIStatus; hfa: HFAStatus } {
-  const age = ageAtWeighing(s);
-  if (Number.isNaN(age)) return { bmi: "", hfa: "" };
-  const band = String(Math.min(WHO_MAX_AGE, Math.max(WHO_MIN_AGE, age)));
+  const months = monthsAtWeighing(s);
+  if (Number.isNaN(months)) return { bmi: "", hfa: "" };
+  const bmi = s.bmi || calcBMI(s.weight ?? "", s.height ?? "");
+  if (months < UNDER5_MONTHS) {
+    const years = String(Math.floor(months / 12));
+    const rest = String(months % 12);
+    return {
+      bmi: classifyBMI(bmi, years, s.sex, rest),
+      hfa: classifyHFA(s.height ?? "", years, s.sex, rest),
+    };
+  }
+  const band = String(Math.min(WHO_MAX_AGE, Math.max(WHO_MIN_AGE, Math.floor(months / 12))));
   return {
-    bmi: classifyBMI(s.bmi || calcBMI(s.weight ?? "", s.height ?? ""), band, s.sex),
+    bmi: classifyBMI(bmi, band, s.sex),
     hfa: classifyHFA(s.height ?? "", band, s.sex),
   };
 }
