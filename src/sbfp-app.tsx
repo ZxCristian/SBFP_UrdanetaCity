@@ -11,6 +11,7 @@ import {
   updateTeacherFeedback,
 } from "@/lib/sbfp-store";
 import { UserButton } from "@/lib/auth/gates";
+import { usePersistedState } from "@/lib/use-persisted-state";
 import { useAccess } from "@/lib/use-access";
 import { formatSchoolYear } from "@/lib/sbfp-years";
 import { learnerProblem } from "@/lib/sbfp-validation";
@@ -83,6 +84,8 @@ import type {
 // `@/lib/sbfp-domain` so the school portal can import them without pulling
 // this console (and its screens) into the teacher route's bundle.
 type View = "district"|"feedback"|"schools"|"accounts"|"years"|"dashboard"|"records"|"entry"|"table"|"analytics"|"trash";
+/** Every screen the console can reopen after a reload. */
+const ADMIN_VIEWS: readonly string[] = ["district","feedback","schools","accounts","years","dashboard","records","entry","table","analytics","trash"];
 
 /** Where the browser remembers feedback it has already shown the Division Office. */
 const FEEDBACK_SEEN_KEY = "sbfp.feedbackSeen.v1";
@@ -1663,7 +1666,9 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
 /** Columns a learner table can be sorted by when its head is clicked. */
 type RecordSortKey =
   | "name" | "sex" | "grade" | "dob" | "weighed" | "age" | "weight" | "height"
-  | "bmi" | "bmiStatus" | "hfaStatus";
+  | "bmi" | "bmiStatus" | "hfaStatus"
+  | "classification" | "pregnant" | "youngChildren" | "dewormed"
+  | "milkConsent" | "fourPs" | "sbfpPrevious";
 
 const numOf = (v: string) => {
   const n = parseFloat(v);
@@ -1699,6 +1704,9 @@ const statusIs = (value: string, pick: string) =>
     ? /overweight|obese/i.test(value)
     : value.toLowerCase().startsWith(pick.toLowerCase()));
 
+/** A blank answer sorts after Yes and No, not before them. */
+const orLast = (v: string) => v || "~";
+
 /**
  * The value a column sorts by. Grade uses the row's place in the default
  * Kinder → Grade 6 order, so a SPED list keeps its own grade order.
@@ -1716,6 +1724,13 @@ const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>):
     case "sex": return s.sex || "—";
     case "bmiStatus": return statusRank(s.bmiStatus, BMI_ORDER);
     case "hfaStatus": return statusRank(s.hfaStatus, HFA_ORDER);
+    case "classification": return orLast(s.classificationOfBeneficiary);
+    case "pregnant": return orLast(s.pregnant);
+    case "youngChildren": return orLast(s.hasYoungChildren);
+    case "dewormed": return orLast(s.dewormed);
+    case "milkConsent": return orLast(s.parentConsentMilk);
+    case "fourPs": return orLast(s.fourPs);
+    case "sbfpPrevious": return orLast(s.sbfpPreviousYears);
   }
 };
 
@@ -1758,6 +1773,33 @@ function SortTh({ label, active, dir, onClick, rowSpan = 2, className = "px-2 py
   );
 }
 
+/** A status head: pick a status and the learners with it are listed first. */
+function StatusTh({ label, value, options, onChange, style, color, activeColor }: {
+  label: string; value: string; options: string[]; onChange: (value: string) => void;
+  style?: CSSProperties; color: string; activeColor: string;
+}) {
+  return (
+    <th rowSpan={1} className="px-1 py-1 text-[8px] tracking-widest uppercase" style={style}>
+      <select
+        aria-label={`${label} status to show first`}
+        title={`Pick a ${label} status. Learners with that status are listed first.`}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        style={{
+          background: "transparent", border: "none", padding: 0, cursor: "pointer", maxWidth: 96,
+          fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
+          color: value === "All" ? color : activeColor, fontWeight: value === "All" ? 500 : 700,
+        }}
+      >
+        <option value="All" style={{ background: "#fff", color: "#111" }}>{label}</option>
+        {options.map(s => (
+          <option key={s} value={s} style={{ background: "#fff", color: "#111" }}>{s}</option>
+        ))}
+      </select>
+    </th>
+  );
+}
+
 // ── Student Records ────────────────────────────────────────────────────────────
 function StudentRecords({ students, setStudents, school, setView, onEdit, activeSy }: {
   students:Student[]; setStudents:(s:Student[])=>void; school:School;
@@ -1770,7 +1812,13 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   /** Rows per page. `Infinity` is the "All" choice: every filtered record. */
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  /** Rows per page, remembered across reloads. "All" is the every-record choice. */
+  const [pageSizeChoice, setPageSizeChoice] = usePersistedState<number | "All">(
+    "sbfp.admin.records.pageSize",
+    DEFAULT_PAGE_SIZE,
+    v => v === "All" || (typeof v === "number" && Number.isFinite(v) && v > 0),
+  );
+  const pageSize = pageSizeChoice === "All" ? Infinity : pageSizeChoice;
   /** The learner whose ✕ was clicked — nothing is removed until this is confirmed. */
   const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
   /** Column the division office clicked to sort by. `null` keeps the Kinder → Grade 6 order. */
@@ -1912,39 +1960,11 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
           </button>
         ))}
         <label className="flex items-center gap-1.5 text-xs" style={{ color: t.sub }}>
-          BMI status
-          <select
-            aria-label="Show this BMI status first"
-            title="Learners with this BMI status are listed first."
-            value={bmiPick}
-            onChange={e => setBmiPick(e.target.value)}
-            className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
-            style={{ background: t.surface, color: t.text, border: `1px solid ${t.border}` }}
-          >
-            <option value="All">All</option>
-            {BMI_CHOICES.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5 text-xs" style={{ color: t.sub }}>
-          HFA status
-          <select
-            aria-label="Show this HFA status first"
-            title="Learners with this HFA status are listed first."
-            value={hfaPick}
-            onChange={e => setHfaPick(e.target.value)}
-            className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
-            style={{ background: t.surface, color: t.text, border: `1px solid ${t.border}` }}
-          >
-            <option value="All">All</option>
-            {HFA_CHOICES.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5 text-xs" style={{ color: t.sub }}>
           Show
           <select
             aria-label="Records per page"
-            value={pageSize === Infinity ? "All" : pageSize}
-            onChange={e => setPageSize(e.target.value === "All" ? Infinity : Number(e.target.value))}
+            value={pageSizeChoice}
+            onChange={e => setPageSizeChoice(e.target.value === "All" ? "All" : Number(e.target.value))}
             className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
             style={{ background: t.surface, color: t.text, border: `1px solid ${t.border}` }}
           >
@@ -1972,18 +1992,18 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
               {sortable("height", "Height (cm)")}
               {sortable("bmi", "BMI")}
               <th colSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase text-center" style={th}>Nutritional Status (NS)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Classification of<br/>Beneficiary</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Pregnant<br/>(Yes or No)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>With 0-1 year old<br/>children</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Dewormed<br/>(Yes or No)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Parent's consent<br/>for milk</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Participation<br/>in 4Ps</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Beneficiary of SBFP<br/>in previous years</th>
+              {sortable("classification", <>Classification of<br/>Beneficiary</>)}
+              {sortable("pregnant", <>Pregnant<br/>(Yes or No)</>)}
+              {sortable("youngChildren", <>With 0-1 year old<br/>children</>)}
+              {sortable("dewormed", <>Dewormed<br/>(Yes or No)</>)}
+              {sortable("milkConsent", <>Parent's consent<br/>for milk</>)}
+              {sortable("fourPs", <>Participation<br/>in 4Ps</>)}
+              {sortable("sbfpPrevious", <>Beneficiary of SBFP<br/>in previous years</>)}
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={{ ...th, borderRight: "none" }}>Period / Actions</th>
             </tr>
             <tr>
-              {sortable("bmiStatus", "BMI-A", { rowSpan: 1, className: "px-2 py-1.5" })}
-              {sortable("hfaStatus", "HFA", { rowSpan: 1, className: "px-2 py-1.5" })}
+              <StatusTh label="BMI-A" value={bmiPick} options={BMI_CHOICES} onChange={setBmiPick} style={th} color={t.sub} activeColor={t.accent} />
+              <StatusTh label="HFA" value={hfaPick} options={HFA_CHOICES} onChange={setHfaPick} style={th} color={t.sub} activeColor={t.accent} />
             </tr>
           </thead>
           <tbody>
@@ -2517,7 +2537,17 @@ function Analytics({ students, school }: { students:Student[]; school:School }) 
 export default function App() {
   const [themeMode, setThemeMode] = useState<"dark"|"light">("dark");
   const t = themeMode === "dark" ? DARK : LIGHT;
-  const [view, setView] = useState<View>("district");
+  /** The screen and school the division office last had open, so a reload returns there. */
+  const [view, setView] = usePersistedState<View>(
+    "sbfp.admin.view",
+    "district",
+    v => typeof v === "string" && ADMIN_VIEWS.includes(v),
+  );
+  const [savedSchoolId, setSavedSchoolId, schoolRestored] = usePersistedState<string | null>(
+    "sbfp.admin.school",
+    null,
+    v => v === null || typeof v === "string",
+  );
   const [selectedSchool, setSelectedSchool] = useState<School|null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [feedbacks, setFeedbacks] = useState<SchoolFeedback[]>([]);
@@ -2570,6 +2600,23 @@ export default function App() {
       };
     });
   }, [teacherData.schools, teacherData.profiles]);
+
+  // Reopen the school the console last had open, once the school list is ready.
+  // A school that no longer exists falls back to the district dashboard.
+  const schoolReopened = useRef(false);
+  useEffect(() => {
+    if (schoolReopened.current || !schoolRestored || !teacherData.hydrated) return;
+    schoolReopened.current = true;
+    if (!savedSchoolId) return;
+    const found = schools.find(s => s.id === savedSchoolId);
+    if (found) setSelectedSchool(found);
+    else setView("district");
+  }, [schoolRestored, savedSchoolId, schools, teacherData.hydrated]);
+  // Remember the school this console has open, so the next reload returns to it.
+  useEffect(() => {
+    if (!schoolRestored) return;
+    setSavedSchoolId(selectedSchool?.id ?? null);
+  }, [schoolRestored, selectedSchool?.id, setSavedSchoolId]);
 
   const teacherRecords = teacherData.records;
   const teacherFeedbacks = teacherData.feedbacks;

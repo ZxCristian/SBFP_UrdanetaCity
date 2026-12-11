@@ -21,6 +21,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { usePersistedState } from "@/lib/use-persisted-state";
 import {
   BMI_STATUSES,
   DEFAULT_PAGE_SIZE,
@@ -1667,7 +1668,9 @@ function DataEntry({
 /** Columns a learner table can be sorted by when its head is clicked. */
 type RecordSortKey =
   | "name" | "sex" | "grade" | "dob" | "weighed" | "age" | "weight" | "height"
-  | "bmi" | "bmiStatus" | "hfaStatus";
+  | "bmi" | "bmiStatus" | "hfaStatus"
+  | "classification" | "pregnant" | "youngChildren" | "dewormed"
+  | "milkConsent" | "fourPs" | "sbfpPrevious";
 
 const numOf = (v: string) => {
   const n = parseFloat(v);
@@ -1703,6 +1706,9 @@ const statusIs = (value: string, pick: string) =>
     ? /overweight|obese/i.test(value)
     : value.toLowerCase().startsWith(pick.toLowerCase()));
 
+/** A blank answer sorts after Yes and No, not before them. */
+const orLast = (v: string) => v || "~";
+
 /**
  * The value a column sorts by. Grade uses the row's place in the default
  * Kinder → Grade 6 order, so a SPED list keeps its own grade order.
@@ -1720,6 +1726,13 @@ const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>):
     case "sex": return s.sex || "—";
     case "bmiStatus": return statusRank(s.bmiStatus, BMI_ORDER);
     case "hfaStatus": return statusRank(s.hfaStatus, HFA_ORDER);
+    case "classification": return orLast(s.classificationOfBeneficiary);
+    case "pregnant": return orLast(s.pregnant);
+    case "youngChildren": return orLast(s.hasYoungChildren);
+    case "dewormed": return orLast(s.dewormed);
+    case "milkConsent": return orLast(s.parentConsentMilk);
+    case "fourPs": return orLast(s.fourPs);
+    case "sbfpPrevious": return orLast(s.sbfpPreviousYears);
   }
 };
 
@@ -1762,6 +1775,33 @@ function SortTh({ label, active, dir, onClick, rowSpan = 2, className = "px-2 py
   );
 }
 
+/** A status head: pick a status and the learners with it are listed first. */
+function StatusTh({ label, value, options, onChange, style, color, activeColor }: {
+  label: string; value: string; options: string[]; onChange: (value: string) => void;
+  style?: CSSProperties; color: string; activeColor: string;
+}) {
+  return (
+    <th rowSpan={1} className="px-1 py-1 text-[8px] tracking-widest uppercase" style={style}>
+      <select
+        aria-label={`${label} status to show first`}
+        title={`Pick a ${label} status. Learners with that status are listed first.`}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        style={{
+          background: "transparent", border: "none", padding: 0, cursor: "pointer", maxWidth: 96,
+          fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
+          color: value === "All" ? color : activeColor, fontWeight: value === "All" ? 500 : 700,
+        }}
+      >
+        <option value="All" style={{ background: "#fff", color: "#111" }}>{label}</option>
+        {options.map(s => (
+          <option key={s} value={s} style={{ background: "#fff", color: "#111" }}>{s}</option>
+        ))}
+      </select>
+    </th>
+  );
+}
+
 // ── My records ────────────────────────────────────────────────────────────────
 
 function MyRecords({
@@ -1778,14 +1818,23 @@ function MyRecords({
   const [cohort, setCohort] = useState<"All" | "Regular" | "SPED">("All");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
-  /** Rows per page. `Infinity` is the "All" choice: every filtered record. */
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  /** Rows per page, remembered across reloads. "All" is the every-record choice. */
+  const [pageSizeChoice, setPageSizeChoice] = usePersistedState<number | "All">(
+    "sbfp.records.pageSize",
+    DEFAULT_PAGE_SIZE,
+    v => v === "All" || (typeof v === "number" && Number.isFinite(v) && v > 0),
+  );
+  const pageSize = pageSizeChoice === "All" ? Infinity : pageSizeChoice;
   /** The record the teacher asked to delete — nothing is removed until she confirms. */
   const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
-  /** Table text size in px. The A− and A+ buttons change it for bad eyesight. */
-  const [tableFont, setTableFont] = useState(10);
+  /** Table text size in px, remembered across reloads. The A− and A+ buttons change it. */
+  const [tableFont, setTableFont] = usePersistedState<number>(
+    "sbfp.records.font",
+    10,
+    v => typeof v === "number" && v >= 8 && v <= 16,
+  );
   /** Column the teacher clicked to sort by. `null` keeps the Kinder → Grade 6 order. */
   const [sort, setSort] = useState<{ key: RecordSortKey; dir: 1 | -1 } | null>(null);
   /** A BMI or HFA status the teacher wants to see first. "All" keeps the printed order. */
@@ -1991,39 +2040,11 @@ function MyRecords({
           </button>
         ))}
         <label className="flex items-center gap-1.5 text-xs" style={{ color: C.dim }}>
-          BMI status
-          <select
-            aria-label="Show this BMI status first"
-            title="Learners with this BMI status are listed first."
-            value={bmiPick}
-            onChange={e => setBmiPick(e.target.value)}
-            className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
-            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}` }}
-          >
-            <option value="All">All</option>
-            {BMI_CHOICES.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5 text-xs" style={{ color: C.dim }}>
-          HFA status
-          <select
-            aria-label="Show this HFA status first"
-            title="Learners with this HFA status are listed first."
-            value={hfaPick}
-            onChange={e => setHfaPick(e.target.value)}
-            className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
-            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}` }}
-          >
-            <option value="All">All</option>
-            {HFA_CHOICES.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5 text-xs" style={{ color: C.dim }}>
           Show
           <select
             aria-label="Records per page"
-            value={pageSize === Infinity ? "All" : pageSize}
-            onChange={e => setPageSize(e.target.value === "All" ? Infinity : Number(e.target.value))}
+            value={pageSizeChoice}
+            onChange={e => setPageSizeChoice(e.target.value === "All" ? "All" : Number(e.target.value))}
             className="text-xs px-2 py-1.5 rounded-sm outline-none cursor-pointer"
             style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}` }}
           >
@@ -2085,18 +2106,18 @@ function MyRecords({
               {sortable("height", "Height (cm)")}
               {sortable("bmi", "BMI")}
               <th colSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase text-center" style={th}>Nutritional Status (NS)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Classification of<br />Beneficiary</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Pregnant<br />(Yes or No)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>With 0-1 year old<br />children</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Dewormed<br />(Yes or No)</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Parent's consent<br />for milk</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Participation<br />in 4Ps</th>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>Beneficiary of SBFP<br />in previous years</th>
+              {sortable("classification", <>Classification of<br />Beneficiary</>)}
+              {sortable("pregnant", <>Pregnant<br />(Yes or No)</>)}
+              {sortable("youngChildren", <>With 0-1 year old<br />children</>)}
+              {sortable("dewormed", <>Dewormed<br />(Yes or No)</>)}
+              {sortable("milkConsent", <>Parent's consent<br />for milk</>)}
+              {sortable("fourPs", <>Participation<br />in 4Ps</>)}
+              {sortable("sbfpPrevious", <>Beneficiary of SBFP<br />in previous years</>)}
               <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={{ ...th, borderRight: "none" }}>Period / Actions</th>
             </tr>
             <tr>
-              {sortable("bmiStatus", "BMI-A", { rowSpan: 1, className: "px-2 py-1.5" })}
-              {sortable("hfaStatus", "HFA", { rowSpan: 1, className: "px-2 py-1.5" })}
+              <StatusTh label="BMI-A" value={bmiPick} options={BMI_CHOICES} onChange={setBmiPick} style={th} color={C.dim} activeColor={C.navy} />
+              <StatusTh label="HFA" value={hfaPick} options={HFA_CHOICES} onChange={setHfaPick} style={th} color={C.dim} activeColor={C.navy} />
             </tr>
           </thead>
           <tbody>
@@ -2767,7 +2788,12 @@ export default function TeacherApp({ resetToken }: { resetToken?: string } = {})
   // this browser — so a teacher on a borrowed laptop sees exactly her school.
   const access = useAccess();
   const store = access.store;
-  const [tab, setTab] = useState<Tab>("overview");
+  /** The screen the teacher last had open, so a reload lands back on it. */
+  const [tab, setTab] = usePersistedState<Tab>(
+    "sbfp.school.tab",
+    "overview",
+    v => typeof v === "string" && TABS.some(item => item.id === v),
+  );
   const [editing, setEditing] = useState<Student | null>(null);
 
   // The workbook engine (ExcelJS) is a ~900 KB chunk that only an export needs.
@@ -2784,13 +2810,23 @@ export default function TeacherApp({ resetToken }: { resetToken?: string } = {})
     return () => globalThis.clearTimeout(id);
   }, [access.status]);
 
-  // Signing in always opens on the Overview rather than wherever the last
-  // teacher left the tab.
+  // Another school's screen is not this school's: a change of school always
+  // opens on the Overview. The first school to arrive is only recorded, so a
+  // reload can still restore the screen the teacher left open.
   const activeSchoolId = store.activeSchoolId;
+  const tabSchool = useRef<string | null>(null);
   useEffect(() => {
-    setTab("overview");
     setEditing(null);
-  }, [activeSchoolId]);
+    if (!activeSchoolId) return;
+    if (tabSchool.current === null) {
+      tabSchool.current = activeSchoolId;
+      return;
+    }
+    if (tabSchool.current !== activeSchoolId) {
+      tabSchool.current = activeSchoolId;
+      setTab("overview");
+    }
+  }, [activeSchoolId, setTab]);
 
   const profile = activeProfile(store);
   // The profile IS the school's SBFP form header, so what the teacher saved is
