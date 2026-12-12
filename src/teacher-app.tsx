@@ -1781,23 +1781,28 @@ function StatusTh({ label, value, options, onChange, style, color, activeColor }
   style?: CSSProperties; color: string; activeColor: string;
 }) {
   return (
-    <th rowSpan={1} className="px-1 py-1 text-[8px] tracking-widest uppercase" style={style}>
-      <select
-        aria-label={`${label} status to show first`}
-        title={`Pick a ${label} status. Learners with that status are listed first.`}
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        style={{
-          background: "transparent", border: "none", padding: 0, cursor: "pointer", maxWidth: 96,
-          fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
-          color: value === "All" ? color : activeColor, fontWeight: value === "All" ? 500 : 700,
-        }}
-      >
-        <option value="All" style={{ background: "#fff", color: "#111" }}>{label}</option>
-        {options.map(s => (
-          <option key={s} value={s} style={{ background: "#fff", color: "#111" }}>{s}</option>
-        ))}
-      </select>
+    <th className="px-1.5 py-1 text-[8px] tracking-widest uppercase whitespace-nowrap align-middle" style={style}>
+      {/* The caret is drawn here, so no native arrow covers the label. */}
+      <span className="inline-flex items-center gap-0.5" style={{ color: value === "All" ? color : activeColor }}>
+        <select
+          aria-label={`${label} status to show first`}
+          title={`Pick a ${label} status. Learners with that status are listed first.`}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+          style={{
+            appearance: "none", WebkitAppearance: "none", background: "transparent",
+            border: 0, padding: "5px 0", minHeight: 24, cursor: "pointer",
+            fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
+            color: "inherit", fontWeight: value === "All" ? 500 : 700,
+          }}
+        >
+          <option value="All" style={{ background: "#fff", color: "#111" }}>{label}</option>
+          {options.map(s => (
+            <option key={s} value={s} style={{ background: "#fff", color: "#111" }}>{s}</option>
+          ))}
+        </select>
+        <span aria-hidden="true" style={{ fontSize: 8, lineHeight: 1, opacity: value === "All" ? 0.4 : 0.8 }}>▾</span>
+      </span>
     </th>
   );
 }
@@ -2871,7 +2876,9 @@ export default function TeacherApp({ resetToken }: { resetToken?: string } = {})
               <span>
                 <span style={{ display: "block", fontSize: 15, fontWeight: 600, color: C.text }}>SBFP School Portal</span>
                 <span style={{ display: "block", fontSize: 11, color: C.dim }}>
-                  Urdaneta City Schools Division · SY {formatSchoolYear(store.activeSy)}
+                  {/* Signed out, the year is only a guess, so show it after sign-in. */}
+                  Urdaneta City Schools Division
+                  {signedIn && store.activeSy ? ` · SY ${formatSchoolYear(store.activeSy)}` : ""}
                 </span>
               </span>
             </a>

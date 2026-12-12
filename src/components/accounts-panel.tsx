@@ -12,12 +12,16 @@
  * The school's own work is never deleted from here: removing or replacing an
  * account leaves the school's form header, learner records and feedback in place.
  */
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
+  beginMfaSetup,
   changeOwnPassword,
+  confirmMfaSetup,
   createTeacherAccount,
+  fetchMfaState,
   removeTeacherAccount,
   resetAccountPassword,
+  turnOffMfa,
   updateTeacherAccount,
 } from "@/lib/sbfp-api";
 import { signOut } from "@/lib/auth/client";
@@ -234,6 +238,210 @@ function SecurityCard({ t, email }: { t: TC; email: string }) {
   );
 }
 
+/**
+ * The one-time code on the Division Office sign-in.
+ *
+ * This is the account that can read every learner record, so a password alone
+ * is thin protection. Turning the code on shows a key once, proves the holder's
+ * phone can produce a code from it, then prints eight single-use backup codes.
+ * From the next sign-in on, the password alone opens no session at all.
+ */
+function MfaCard({ t }: { t: TC }) {
+  const [status, setStatus] = useState<{ enabled: boolean; backupCodesLeft: number } | null>(null);
+  const [mode, setMode] = useState<"idle" | "setup" | "off">("idle");
+  const [secret, setSecret] = useState("");
+  const [uri, setUri] = useState("");
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    void fetchMfaState()
+      .then((state) => {
+        if (live) setStatus(state);
+      })
+      .catch(() => {
+        if (live) setStatus({ enabled: false, backupCodesLeft: 0 });
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const reload = async () => {
+    const state = await fetchMfaState().catch(() => null);
+    setStatus(state ?? { enabled: false, backupCodesLeft: 0 });
+  };
+
+  const begin = async () => {
+    setError("");
+    setBusy(true);
+    const result = await beginMfaSetup();
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    setSecret(result.secret);
+    setUri(result.uri);
+    setCode("");
+    setMode("setup");
+  };
+
+  const confirm = async () => {
+    setError("");
+    if (!/^\d{6}$/.test(code.replace(/\s/g, ""))) {
+      setError("Type the six digits shown in your authenticator app.");
+      return;
+    }
+    setBusy(true);
+    const result = await confirmMfaSetup({ data: { code: code.trim() } });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    setCodes(result.backupCodes);
+    setSecret("");
+    setUri("");
+    setCode("");
+    setMode("idle");
+    await reload();
+  };
+
+  const turnOff = async () => {
+    setError("");
+    setBusy(true);
+    const result = await turnOffMfa({ data: { code: code.trim() } });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    setCode("");
+    setCodes([]);
+    setMode("idle");
+    await reload();
+  };
+
+  return (
+    <Card
+      t={t}
+      title="One-time code at sign-in"
+      subtitle="This account can read every learner record. With a one-time code on, the password alone cannot open a session: it also needs the six digits from your authenticator app."
+    >
+      <div style={{ fontSize: 12, color: t.sub, marginBottom: 12 }}>
+        Status:{" "}
+        <span style={{ color: status?.enabled ? t.accent : t.dim, fontWeight: 600 }}>
+          {status === null ? "Reading…" : status.enabled ? "On" : "Off"}
+        </span>
+        {status?.enabled && (
+          <span style={{ color: t.dim }}>
+            {" "}· {status.backupCodesLeft} backup code{status.backupCodesLeft === 1 ? "" : "s"} left
+          </span>
+        )}
+      </div>
+
+      {codes.length > 0 && (
+        <div
+          style={{ border: `1px solid ${t.accent}55`, background: `${t.accent}10`, borderRadius: 6, padding: "12px 14px", marginBottom: 12 }}
+        >
+          <div style={{ fontSize: 12, fontWeight: 600, color: t.text, marginBottom: 6 }}>
+            Save these backup codes now
+          </div>
+          <p style={{ fontSize: 11.5, color: t.sub, lineHeight: 1.55, marginBottom: 8 }}>
+            Each code works once, if the phone with your authenticator app is lost. They are shown
+            only this time.
+          </p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, fontFamily: mono, fontSize: 12, color: t.text }}>
+            {codes.map((backup) => <span key={backup}>{backup}</span>)}
+          </div>
+        </div>
+      )}
+
+      {mode === "setup" && (
+        <div style={{ border: `1px solid ${t.border}`, borderRadius: 6, padding: "12px 14px", marginBottom: 12 }}>
+          <p style={{ fontSize: 12, color: t.sub, lineHeight: 1.6 }}>
+            In your authenticator app choose "Add account" → "Enter a setup key", and type this key:
+          </p>
+          <div style={{ fontFamily: mono, fontSize: 14, color: t.text, letterSpacing: "0.06em", margin: "8px 0", wordBreak: "break-all" }}>
+            {secret.match(/.{1,4}/g)?.join(" ") ?? secret}
+          </div>
+          <div style={{ fontSize: 10.5, color: t.dim, wordBreak: "break-all", marginBottom: 10 }}>
+            {uri}
+          </div>
+          <label>
+            <span style={{ ...label, color: t.dim }}>Code from the app</span>
+            <input
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="123 456"
+              style={{ ...input(t), maxWidth: 180, fontFamily: mono }}
+            />
+          </label>
+        </div>
+      )}
+
+      {mode === "off" && (
+        <div style={{ marginBottom: 12 }}>
+          <label>
+            <span style={{ ...label, color: t.dim }}>Current code (or a backup code)</span>
+            <input
+              inputMode="text"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="123 456"
+              style={{ ...input(t), maxWidth: 220, fontFamily: mono }}
+            />
+          </label>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" style={{ fontSize: 12.5, color: t.danger, marginBottom: 10 }}>{error}</p>
+      )}
+
+      <div className="flex items-center gap-3 flex-wrap">
+        {mode === "idle" && !status?.enabled && (
+          <Btn t={t} tone="accent" disabled={busy || status === null} onClick={() => void begin()}>
+            {busy ? "Working…" : "Turn on one-time code"}
+          </Btn>
+        )}
+        {mode === "setup" && (
+          <>
+            <Btn t={t} tone="accent" disabled={busy} onClick={() => void confirm()}>
+              {busy ? "Checking…" : "Turn on"}
+            </Btn>
+            <Btn t={t} disabled={busy} onClick={() => { setMode("idle"); setSecret(""); setCode(""); setError(""); }}>
+              Cancel
+            </Btn>
+          </>
+        )}
+        {mode === "idle" && status?.enabled && (
+          <Btn t={t} disabled={busy} onClick={() => { setMode("off"); setCode(""); setError(""); }}>
+            Turn off one-time code
+          </Btn>
+        )}
+        {mode === "off" && (
+          <>
+            <Btn t={t} tone="danger" disabled={busy} onClick={() => void turnOff()}>
+              {busy ? "Checking…" : "Turn off"}
+            </Btn>
+            <Btn t={t} disabled={busy} onClick={() => { setMode("idle"); setCode(""); setError(""); }}>
+              Cancel
+            </Btn>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export default function AccountsPanel({
   theme: t,
   schools,
@@ -298,6 +506,8 @@ export default function AccountsPanel({
       </div>
 
       <SecurityCard t={t} email={viewerEmail} />
+
+      <MfaCard t={t} />
 
       {slip && <CredentialCard t={t} slip={slip} onClose={() => setSlip(null)} />}
 

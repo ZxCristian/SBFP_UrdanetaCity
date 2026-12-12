@@ -322,7 +322,9 @@ function AdminPanel({
   onResetDone?: () => void;
 }) {
   const hasAdmin = useHasAdminAccount();
-  const { busy, error, setError, retryAfter, signIn } = useEmailSignIn();
+  const { busy, error, setError, retryAfter, codeRequired, signIn } = useEmailSignIn({
+    supportsCode: true,
+  });
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -398,6 +400,7 @@ function AdminPanel({
             password={password}
             setPassword={setPassword}
             signIn={signIn}
+            codeRequired={codeRequired}
             title="Sign in as the Division Office"
           />
         </div>
@@ -577,6 +580,7 @@ function AdminPanel({
             password={password}
             setPassword={setPassword}
             signIn={signIn}
+            codeRequired={codeRequired}
           />
           <div style={{ marginTop: 14, textAlign: "right" }}>
             <button
@@ -620,6 +624,7 @@ function SignInForm({
   password,
   setPassword,
   signIn,
+  codeRequired,
   title,
 }: {
   busy: boolean;
@@ -630,10 +635,13 @@ function SignInForm({
   setEmail: (s: string) => void;
   password: string;
   setPassword: (s: string) => void;
-  signIn: (email: string, password: string) => Promise<boolean>;
+  signIn: (email: string, password: string, code?: string) => Promise<boolean>;
+  /** The password was right: ask for the one-time code as well. */
+  codeRequired?: boolean;
   title?: string;
 }) {
   const [show, setShow] = useState(false);
+  const [code, setCode] = useState("");
   // The credential inputs deliberately have no `name` attribute. A native form
   // submission (before hydration, or with JavaScript unavailable) otherwise
   // serialises them into the URL, putting the password in the address bar,
@@ -657,7 +665,7 @@ function SignInForm({
         // autofilled values if the credentials turn out to be wrong.
         setEmail(submittedEmail);
         setPassword(submittedPassword);
-        void signIn(submittedEmail, submittedPassword);
+        void signIn(submittedEmail, submittedPassword, codeRequired ? code.trim() : undefined);
       }}
     >
       {title && <div style={{ fontSize: 13, fontWeight: 600, color: T.sub }}>{title}</div>}
@@ -706,16 +714,37 @@ function SignInForm({
           </button>
         </div>
       </Field>
+      {codeRequired && (
+        <Field
+          text="One-time code"
+          hint="The six digits in your authenticator app, or one of your backup codes."
+        >
+          <input
+            type="text"
+            inputMode="text"
+            autoComplete="one-time-code"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="123 456"
+            className="login-control"
+            autoFocus
+          />
+        </Field>
+      )}
       {retryAfter > 0 ? (
         <Notice tone="error">
-          Too many wrong passwords. Try again in <strong>{formatRetryAfter(retryAfter)}</strong>.
+          Too many wrong attempts. Try again in <strong>{formatRetryAfter(retryAfter)}</strong>.
         </Notice>
       ) : (
         error && <Notice tone="error">{error}</Notice>
       )}
       <div className="mt-1">
         <Submit busy={busy} disabled={retryAfter > 0}>
-          {retryAfter > 0 ? `Try again in ${formatRetryAfter(retryAfter)}` : "Sign in"}
+          {retryAfter > 0
+            ? `Try again in ${formatRetryAfter(retryAfter)}`
+            : codeRequired
+              ? "Verify code"
+              : "Sign in"}
         </Submit>
       </div>
     </form>

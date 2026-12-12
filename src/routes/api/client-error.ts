@@ -5,11 +5,47 @@
  * crash is visible in the hosting logs (and the optional `ERROR_WEBHOOK_URL`),
  * instead of being confined to one visitor's console. This endpoint stores
  * nothing and touches no database; it only formats and forwards the report.
+ *
+ * Anyone can post here, so the address is rate limited: one address gets 20
+ * reports a minute, and the rest are dropped with a 429. That keeps a stranger
+ * from filling the log with noise while a real crash — which arrives once per
+ * broken page load, not hundreds of times a second — still gets through. The
+ * counter lives in memory, so on a serverless host the budget is per instance;
+ * that is enough to turn a flood into a trickle.
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { reportServerError } from "@/lib/report-error.server";
 
 const MAX_BODY_BYTES = 8_000;
+const WINDOW_MS = 60_000;
+const MAX_PER_WINDOW = 20;
+/** Keeps a flood from growing the counter map without limit. */
+const MAX_TRACKED_ADDRESSES = 5_000;
+
+const hits = new Map<string, { count: number; resetAt: number }>();
+
+function addressOf(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+/** Count this post against its address. True means "too many, drop it". */
+function tooMany(request: Request): boolean {
+  const now = Date.now();
+  if (hits.size > MAX_TRACKED_ADDRESSES) {
+    for (const [key, entry] of hits) {
+      if (entry.resetAt <= now) hits.delete(key);
+    }
+  }
+  const address = addressOf(request);
+  const entry = hits.get(address);
+  if (!entry || entry.resetAt <= now) {
+    hits.set(address, { count: 1, resetAt: now + WINDOW_MS });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > MAX_PER_WINDOW;
+}
 
 export const Route = createFileRoute("/api/client-error")({
   server: {
@@ -20,6 +56,10 @@ export const Route = createFileRoute("/api/client-error")({
 });
 
 async function handleClientError(request: Request): Promise<Response> {
+  if (tooMany(request)) {
+    return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
+  }
+
   const body = await request.text().catch(() => "");
   if (!body || body.length > MAX_BODY_BYTES) {
     return new Response(null, { status: 204 });

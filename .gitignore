@@ -11,3 +11,10 @@ dist/
 .grok/preview.log
 .grok/preview.pid
 .grok/status
+
+# Monthly database dumps hold learner data — never commit them.
+backups/
+
+# Local scratch: hand-over password lists and the dev proxy.
+tmp-credentials/
+tmp/

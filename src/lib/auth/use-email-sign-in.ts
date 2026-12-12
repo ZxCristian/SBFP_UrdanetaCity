@@ -19,10 +19,18 @@ export function useEmailSignIn(options: {
   requireCredentials?: boolean;
   /** Extra guidance appended to a rejected email/password pair. */
   invalidCredentialsHint?: string;
+  /**
+   * The form has a one-time-code field (the Division Console). Without it, a
+   * correct password on a protected account answers "Use the Division console"
+   * instead of asking for a code the form cannot take.
+   */
+  supportsCode?: boolean;
 } = {}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [retryAfter, setRetryAfter] = useState(0);
+  /** True once the password was right and the account wants its six digits. */
+  const [codeRequired, setCodeRequired] = useState(false);
   const coolingDown = retryAfter > 0;
 
   // The server owns the durable cooldown; this is only its visible countdown.
@@ -36,7 +44,11 @@ export function useEmailSignIn(options: {
     return () => window.clearInterval(timer);
   }, [coolingDown]);
 
-  const signIn = async (email: string, password: string): Promise<boolean> => {
+  const signIn = async (
+    email: string,
+    password: string,
+    code?: string,
+  ): Promise<boolean> => {
     setError("");
     if (retryAfter > 0) return false;
     if (options.requireCredentials && (!email.trim() || !password)) {
@@ -45,10 +57,33 @@ export function useEmailSignIn(options: {
     }
     setBusy(true);
     try {
-      const { error: authError } = await authClient.signIn.email({ email, password });
-      if (authError) {
+      const payload: { email: string; password: string; code?: string } = {
+        email,
+        password,
+      };
+      if (code) payload.code = code;
+      const { data, error: authError } = await authClient.signIn.email(payload);
+      if (!authError) {
+        if ((data as { mfaRequired?: boolean } | null)?.mfaRequired === true) {
+          if (options.supportsCode) {
+            setCodeRequired(true);
+            return false;
+          }
+          setError("This account needs its one-time code. Sign in at the Division console.");
+          return false;
+        }
+        setRetryAfter(0);
+        setCodeRequired(false);
+        // Wait for this identity's workspace before handing the button back: the
+        // page can then open with its data already on screen instead of flashing
+        // the form again while the first read is in flight.
+        await syncWorkspace(email.trim().toLowerCase(), true);
+        return true;
+      }
+      {
         const failure = authError as typeof authError & {
           retryAfterSeconds?: number | null;
+          code?: string | null;
         };
         const wait = Math.max(0, Math.ceil(Number(failure.retryAfterSeconds ?? 0) || 0));
         if (wait > 0) {
@@ -56,6 +91,7 @@ export function useEmailSignIn(options: {
           setError("");
           return false;
         }
+        if (failure.code !== "INVALID_CODE") setCodeRequired(false);
         const message = signInErrorMessage(authError);
         setError(
           message === "That email and password do not match an account." &&
@@ -65,12 +101,6 @@ export function useEmailSignIn(options: {
         );
         return false;
       }
-      setRetryAfter(0);
-      // Wait for this identity's workspace before handing the button back: the
-      // page can then open with its data already on screen instead of flashing
-      // the form again while the first read is in flight.
-      await syncWorkspace(email.trim().toLowerCase(), true);
-      return true;
     } catch (err) {
       // A transport failure is not a credential problem, and its internal name
       // ("HTTPError", "Failed to fetch") tells the person at the form nothing.
@@ -89,5 +119,5 @@ export function useEmailSignIn(options: {
     }
   };
 
-  return { busy, error, setError, retryAfter, signIn };
+  return { busy, error, setError, retryAfter, codeRequired, signIn };
 }

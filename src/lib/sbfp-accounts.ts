@@ -85,6 +85,7 @@ export type AccountErrorCode =
   | "reset_token_invalid"
   | "incomplete_profile"
   | "invalid_record"
+  | "invalid_code"
   | "forbidden";
 
 /** A refusal the UI can explain. Never carries SQL or a stack. */

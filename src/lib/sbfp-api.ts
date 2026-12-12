@@ -318,9 +318,18 @@ export const startSchoolYear = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) =>
     settle(async () => {
-      const { sql } = await requireAdmin(await sessionEmail(context));
+      const { sql, access } = await requireAdmin(await sessionEmail(context));
       const { startNewSchoolYear } = await import("./sbfp-years");
-      return startNewSchoolYear(sql, data.sy);
+      const result = await startNewSchoolYear(sql, data.sy);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "year.close",
+        target: data.sy,
+        detail: `Archived the previous year and opened ${data.sy}`,
+      });
+      return result;
     }),
   );
 
@@ -399,6 +408,14 @@ export const bootstrapAdminAccount = createServerFn({ method: "POST" })
         fullName: data.fullName,
         tempPassword: false,
       });
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: account.email,
+        actorRole: "admin",
+        action: "account.create",
+        target: account.email,
+        detail: "First-run Division Office account",
+      });
       return { account };
     }),
   );
@@ -430,9 +447,98 @@ export const claimAdminAccount = createServerFn({ method: "POST" })
       const { claimAdminAccountForEmail } = await import("./sbfp-accounts");
       const sql = await getSql();
       const account = await claimAdminAccountForEmail(sql, email, data.fullName);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: account.email,
+        actorRole: "admin",
+        action: "account.claim",
+        target: account.email,
+        detail: "First-run Division Office account",
+      });
       return { account };
     }),
   );
+
+// ── The Division Office's one-time code ───────────────────────────────────────
+
+/** Is a one-time code on for this account, and how many backup codes are left? */
+export const fetchMfaState = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const email = await sessionEmail(context);
+    const { sql } = await requireAdmin(
+      email,
+      "Only the Division Office account has a one-time code.",
+    );
+    const { mfaState } = await import("./sbfp-mfa");
+    return mfaState(sql, email ?? "");
+  });
+
+/** Make a new key and show it. Nothing is enforced until a code confirms it. */
+export const beginMfaSetup = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) =>
+    settle(async () => {
+      const email = await sessionEmail(context);
+      const { sql } = await requireAdmin(email);
+      const { beginMfaEnrolment } = await import("./sbfp-mfa");
+      return beginMfaEnrolment(sql, email ?? "");
+    }),
+  );
+
+/** Check one code from the new key, switch it on, and return the backup codes. */
+export const confirmMfaSetup = createServerFn({ method: "POST" })
+  .validator((input: { code: string }) => input)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) =>
+    settle(async () => {
+      const email = await sessionEmail(context);
+      const { sql, access } = await requireAdmin(email);
+      const { confirmMfaEnrolment } = await import("./sbfp-mfa");
+      const result = await confirmMfaEnrolment(sql, email ?? "", data.code);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "mfa.enable",
+        target: access.account.email,
+      });
+      return result;
+    }),
+  );
+
+/** Switch the one-time code off. A current code is the proof. */
+export const turnOffMfa = createServerFn({ method: "POST" })
+  .validator((input: { code: string }) => input)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) =>
+    settle(async () => {
+      const email = await sessionEmail(context);
+      const { sql, access } = await requireAdmin(email);
+      const { disableMfa } = await import("./sbfp-mfa");
+      await disableMfa(sql, email ?? "", data.code);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "mfa.disable",
+        target: access.account.email,
+      });
+      return {};
+    }),
+  );
+
+/** The newest audit lines, for the console's Audit log page. */
+export const fetchAuditEvents = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const { sql } = await requireAdmin(
+      await sessionEmail(context),
+      "Only the Division Office account can read the audit log.",
+    );
+    const { listEvents } = await import("./sbfp-events");
+    return { events: await listEvents(sql, 200) };
+  });
 
 export interface NewTeacherAccountInput {
   email: string;
@@ -449,7 +555,7 @@ export const createTeacherAccount = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) =>
     settle(async () => {
-      const { sql } = await requireAdmin(await sessionEmail(context));
+      const { sql, access } = await requireAdmin(await sessionEmail(context));
       const { createAccount } = await import("./sbfp-accounts");
       const account = await createAccount(sql, {
         email: data.email,
@@ -459,6 +565,14 @@ export const createTeacherAccount = createServerFn({ method: "POST" })
         position: data.position,
         contact: data.contact,
         schoolId: data.schoolId,
+      });
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "account.create",
+        target: account.email,
+        detail: `role=teacher school=${account.schoolId ?? ""}`,
       });
       return { account };
     }),
@@ -479,10 +593,25 @@ export const updateTeacherAccount = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) =>
     settle(async () => {
-      const { sql } = await requireAdmin(await sessionEmail(context));
+      const { sql, access } = await requireAdmin(await sessionEmail(context));
       const { updateAccount } = await import("./sbfp-accounts");
       const { email: target, ...patch } = data;
       const account = await updateAccount(sql, target, patch);
+      const { recordEvent } = await import("./sbfp-events");
+      const changes = [
+        patch.status ? `status=${patch.status}` : "",
+        patch.schoolId !== undefined ? `school=${patch.schoolId ?? "none"}` : "",
+        patch.fullName !== undefined ? "holder changed" : "",
+        patch.position !== undefined ? "position changed" : "",
+        patch.contact !== undefined ? "contact changed" : "",
+      ].filter(Boolean);
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "account.update",
+        target: account.email,
+        detail: changes.join(", ") || "no field changed",
+      });
       return { account };
     }),
   );
@@ -498,9 +627,17 @@ export const resetAccountPassword = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) =>
     settle(async () => {
-      const { sql } = await requireAdmin(await sessionEmail(context));
+      const { sql, access } = await requireAdmin(await sessionEmail(context));
       const { resetPassword } = await import("./sbfp-accounts");
       const account = await resetPassword(sql, data.email, data.password);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "account.password_reset",
+        target: account.email,
+        detail: "Temporary password issued",
+      });
       return { account };
     }),
   );
@@ -710,9 +847,16 @@ export const removeTeacherAccount = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) =>
     settle(async () => {
-      const { sql } = await requireAdmin(await sessionEmail(context));
+      const { sql, access } = await requireAdmin(await sessionEmail(context));
       const { deleteAccount } = await import("./sbfp-accounts");
       await deleteAccount(sql, data.email);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "account.remove",
+        target: data.email,
+      });
       return {};
     }),
   );
@@ -730,9 +874,18 @@ export const createSchoolEntry = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) =>
     settle(async () => {
-      const { sql } = await requireAdmin(await sessionEmail(context));
+      const { sql, access } = await requireAdmin(await sessionEmail(context));
       const { createSchool } = await import("./sbfp-schools");
-      return { school: await createSchool(sql, data) };
+      const school = await createSchool(sql, data);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "school.create",
+        target: school.id,
+        detail: `${school.name} (${school.type})`,
+      });
+      return { school };
     }),
   );
 
@@ -748,10 +901,21 @@ export const updateSchoolEntry = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) =>
     settle(async () => {
-      const { sql } = await requireAdmin(await sessionEmail(context));
+      const { sql, access } = await requireAdmin(await sessionEmail(context));
       const { updateSchool } = await import("./sbfp-schools");
       const { id, ...patch } = data;
-      return { school: await updateSchool(sql, id, patch) };
+      const school = await updateSchool(sql, id, patch);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "school.update",
+        target: id,
+        detail: [patch.name ? `name=${patch.name}` : "", patch.type ? `type=${patch.type}` : ""]
+          .filter(Boolean)
+          .join(", "),
+      });
+      return { school };
     }),
   );
 
@@ -765,9 +929,16 @@ export const removeSchoolEntry = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) =>
     settle(async () => {
-      const { sql } = await requireAdmin(await sessionEmail(context));
+      const { sql, access } = await requireAdmin(await sessionEmail(context));
       const { deleteSchool } = await import("./sbfp-schools");
       await deleteSchool(sql, data.id);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "school.remove",
+        target: data.id,
+      });
       return {};
     }),
   );
@@ -842,6 +1013,14 @@ export const saveLearnerRecords = createServerFn({ method: "POST" })
       const school = await sql<{ id: string }>`select id from sbfp_schools where id = ${schoolId}`;
       if (!school[0]) throw new AccountError("not_found", "That school is not on the list.");
       const result = await upsertRecords(sql, schoolId, data.records, access.email);
+      const { recordEvent } = await import("./sbfp-events");
+      await recordEvent(sql, {
+        actorEmail: access.account.email,
+        actorRole: access.account.role,
+        action: "records.import",
+        target: schoolId,
+        detail: `${result.saved} learner row(s) written`,
+      });
       return { saved: result.saved, activeSy: result.activeSy };
     }),
   );

@@ -27,6 +27,7 @@ import {
   updateSchoolEntry,
 } from "@/lib/sbfp-api";
 import AccountsPanel from "@/components/accounts-panel";
+import AuditLog from "@/components/audit-log";
 import SchoolYears from "@/components/school-years";
 import { ConfirmDialog, type ConfirmPalette } from "@/components/confirm-dialog";
 import { Form2Sheet } from "@/components/form2-sheet";
@@ -83,7 +84,7 @@ import type {
 // Types, the period/status lists and the WHO classification live in
 // `@/lib/sbfp-domain` so the school portal can import them without pulling
 // this console (and its screens) into the teacher route's bundle.
-type View = "district"|"feedback"|"schools"|"accounts"|"years"|"dashboard"|"records"|"entry"|"table"|"analytics"|"trash";
+type View = "district"|"feedback"|"schools"|"accounts"|"years"|"audit"|"dashboard"|"records"|"entry"|"table"|"analytics"|"trash";
 /** Every screen the console can reopen after a reload. */
 const ADMIN_VIEWS: readonly string[] = ["district","feedback","schools","accounts","years","dashboard","records","entry","table","analytics","trash"];
 
@@ -250,6 +251,7 @@ function Sidebar({ view, setView, selectedSchool, setSelectedSchool, themeMode, 
     { id:"schools", label:"All Schools", icon:"◉" },
     { id:"accounts", label:"School Accounts", icon:"⚙" },
     { id:"years", label:"School Years", icon:"▤" },
+    { id:"audit", label:"Audit log", icon:"◈" },
     { id:"dashboard", label:"Dashboard", icon:"▦", requiresSchool:true },
     { id:"records", label:"Student Records", icon:"☰", requiresSchool:true },
     { id:"entry", label:"Data Entry", icon:"✎", requiresSchool:true },
@@ -280,6 +282,13 @@ function Sidebar({ view, setView, selectedSchool, setSelectedSchool, themeMode, 
               onMouseEnter={e=>(e.currentTarget.style.color=t.sub)} onMouseLeave={e=>(e.currentTarget.style.color=t.dim)}>✕ clear</button>
           </div>
         </div>
+      )}
+
+      {/* Phones show no hover, so the reason those pages are greyed out is written here. */}
+      {!selectedSchool && (
+        <p className="mx-4 mt-3 text-[10px] leading-snug" style={{ color: t.dim }}>
+          Pick a school in All Schools to open its pages.
+        </p>
       )}
 
       <nav className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-0.5 mt-1">
@@ -1779,23 +1788,28 @@ function StatusTh({ label, value, options, onChange, style, color, activeColor }
   style?: CSSProperties; color: string; activeColor: string;
 }) {
   return (
-    <th rowSpan={1} className="px-1 py-1 text-[8px] tracking-widest uppercase" style={style}>
-      <select
-        aria-label={`${label} status to show first`}
-        title={`Pick a ${label} status. Learners with that status are listed first.`}
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        style={{
-          background: "transparent", border: "none", padding: 0, cursor: "pointer", maxWidth: 96,
-          fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
-          color: value === "All" ? color : activeColor, fontWeight: value === "All" ? 500 : 700,
-        }}
-      >
-        <option value="All" style={{ background: "#fff", color: "#111" }}>{label}</option>
-        {options.map(s => (
-          <option key={s} value={s} style={{ background: "#fff", color: "#111" }}>{s}</option>
-        ))}
-      </select>
+    <th className="px-1.5 py-1 text-[8px] tracking-widest uppercase whitespace-nowrap align-middle" style={style}>
+      {/* The caret is drawn here, so no native arrow covers the label. */}
+      <span className="inline-flex items-center gap-0.5" style={{ color: value === "All" ? color : activeColor }}>
+        <select
+          aria-label={`${label} status to show first`}
+          title={`Pick a ${label} status. Learners with that status are listed first.`}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+          style={{
+            appearance: "none", WebkitAppearance: "none", background: "transparent",
+            border: 0, padding: "5px 0", minHeight: 24, cursor: "pointer",
+            fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
+            color: "inherit", fontWeight: value === "All" ? 500 : 700,
+          }}
+        >
+          <option value="All" style={{ background: "#fff", color: "#111" }}>{label}</option>
+          {options.map(s => (
+            <option key={s} value={s} style={{ background: "#fff", color: "#111" }}>{s}</option>
+          ))}
+        </select>
+        <span aria-hidden="true" style={{ fontSize: 8, lineHeight: 1, opacity: value === "All" ? 0.4 : 0.8 }}>▾</span>
+      </span>
     </th>
   );
 }
@@ -2953,6 +2967,7 @@ export default function App() {
             onChanged={() => access.reload()} />}
           {view==="years" && <SchoolYears theme={t} schools={schools} activeSy={teacherData.activeSy}
             onChanged={() => access.reload()} />}
+          {view==="audit" && <AuditLog theme={t} />}
           {recordsLoading && selectedSchool && (
             <div role="status" className="mb-4 p-3 text-xs" style={{ border:`1px solid ${t.border}`, background:t.surface, color:t.sub, borderRadius:4 }}>
               Loading {selectedSchool.name}'s learner records…
