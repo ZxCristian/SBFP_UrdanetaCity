@@ -144,10 +144,15 @@ html {
 @media (hover: hover) and (pointer: fine) {
   .row-actions {
     opacity: 0;
+    /* Collapse the hidden buttons so they do not make every row taller. */
+    max-height: 0;
+    overflow: hidden;
   }
   .group:hover .row-actions,
   .group:has(:focus-visible) .row-actions {
     opacity: 1;
+    max-height: 120px;
+    overflow: visible;
   }
 }
 

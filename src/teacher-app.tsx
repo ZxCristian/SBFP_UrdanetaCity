@@ -94,6 +94,14 @@ import {
 import { MIN_PASSWORD_LENGTH } from "@/lib/sbfp-credentials";
 import { learnerProblem } from "@/lib/sbfp-validation";
 import { formatSchoolYear } from "@/lib/sbfp-years";
+import {
+  COL,
+  LEARNER_TABLE_COLUMNS,
+  LEARNER_TABLE_MIN_WIDTH,
+  LEARNER_TABLE_WIDTHS,
+  type LearnerColumn,
+  type LearnerSortKey,
+} from "@/lib/records-table";
 
 // ── Look: the school's own site — warm paper, DepEd navy and gold, soft cards ──
 const C = {
@@ -220,7 +228,7 @@ function Field({
   );
 }
 
-function Pill({ text, tone = "navy" }: { text: string; tone?: "navy" | "gold" | "good" | "warn" | "danger" | "muted" }) {
+function Pill({ text, tone = "navy", wrap = false }: { text: string; tone?: "navy" | "gold" | "good" | "warn" | "danger" | "muted"; wrap?: boolean }) {
   const palette: Record<string, { bg: string; fg: string }> = {
     navy: { bg: C.navySoft, fg: C.navy },
     gold: { bg: C.goldSoft, fg: C.gold },
@@ -235,13 +243,15 @@ function Pill({ text, tone = "navy" }: { text: string; tone?: "navy" | "gold" | 
       style={{
         background: p.bg,
         color: p.fg,
-        fontSize: 10,
+        fontSize: wrap ? 9 : 10,
         fontWeight: 600,
-        letterSpacing: "0.06em",
+        letterSpacing: wrap ? "0.02em" : "0.06em",
         textTransform: "uppercase",
-        padding: "3px 8px",
+        padding: wrap ? "3px 6px" : "3px 8px",
         borderRadius: 999,
-        whiteSpace: "nowrap",
+        whiteSpace: wrap ? "normal" : "nowrap",
+        lineHeight: 1.35,
+        textAlign: "center",
       }}
     >
       {text}
@@ -1665,13 +1675,6 @@ function DataEntry({
 
 // ── Table sorting ─────────────────────────────────────────────────────────────
 
-/** Columns a learner table can be sorted by when its head is clicked. */
-type RecordSortKey =
-  | "name" | "sex" | "grade" | "dob" | "weighed" | "age" | "weight" | "height"
-  | "bmi" | "bmiStatus" | "hfaStatus"
-  | "classification" | "pregnant" | "youngChildren" | "dewormed"
-  | "milkConsent" | "fourPs" | "sbfpPrevious";
-
 const numOf = (v: string) => {
   const n = parseFloat(v);
   return Number.isFinite(n) ? n : -1;
@@ -1686,13 +1689,6 @@ const dateNum = (v: string) => {
 const ageMonthsOf = (s: Student) =>
   Math.max(0, numOf(s.ageYears)) * 12 + Math.max(0, numOf(s.ageMonths));
 
-/** The printed order of the two status columns: worst first, a blank status last. */
-const BMI_ORDER = ["Severely Wasted", "Wasted", "Normal", "Overweight", "Obese"];
-const HFA_ORDER = ["Severely Stunted", "Stunted", "Normal", "Tall"];
-/** The statuses the BMI and HFA selects offer, in the printed order. */
-const BMI_CHOICES = ["Severely Wasted", "Wasted", "Normal", "Overweight + Obese"];
-const HFA_CHOICES = HFA_ORDER;
-
 /** Where a status sits in a printed order. A blank or unknown status comes last. */
 const statusRank = (value: string, order: string[]) => {
   const i = order.findIndex(s => value.toLowerCase().startsWith(s.toLowerCase()));
@@ -1701,10 +1697,7 @@ const statusRank = (value: string, order: string[]) => {
 
 /** True when a learner's status is the one picked in the BMI or HFA select. */
 const statusIs = (value: string, pick: string) =>
-  pick !== "All" &&
-  (pick === "Overweight + Obese"
-    ? /overweight|obese/i.test(value)
-    : value.toLowerCase().startsWith(pick.toLowerCase()));
+  pick !== "All" && value.toLowerCase().startsWith(pick.toLowerCase());
 
 /** A blank answer sorts after Yes and No, not before them. */
 const orLast = (v: string) => v || "~";
@@ -1713,7 +1706,7 @@ const orLast = (v: string) => v || "~";
  * The value a column sorts by. Grade uses the row's place in the default
  * Kinder → Grade 6 order, so a SPED list keeps its own grade order.
  */
-const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>): string | number => {
+const sortValueOf = (s: Student, key: LearnerSortKey, rank: Map<string, number>): string | number => {
   switch (key) {
     case "name": return s.name.toLowerCase();
     case "grade": return rank.get(s.id) ?? 0;
@@ -1724,8 +1717,8 @@ const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>):
     case "height": return numOf(s.height);
     case "bmi": return numOf(s.bmi);
     case "sex": return s.sex || "—";
-    case "bmiStatus": return statusRank(s.bmiStatus, BMI_ORDER);
-    case "hfaStatus": return statusRank(s.hfaStatus, HFA_ORDER);
+    case "bmiStatus": return statusRank(s.bmiStatus, BMI_STATUSES);
+    case "hfaStatus": return statusRank(s.hfaStatus, HFA_STATUSES);
     case "classification": return orLast(s.classificationOfBeneficiary);
     case "pregnant": return orLast(s.pregnant);
     case "youngChildren": return orLast(s.hasYoungChildren);
@@ -1736,29 +1729,33 @@ const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>):
   }
 };
 
-/** A table head cell that sorts the rows. Clicking the same head reverses it. */
-function SortTh({ label, active, dir, onClick, rowSpan = 2, className = "px-2 py-2", style, color, activeColor }: {
-  label: ReactNode; active: boolean; dir: 1 | -1; onClick: () => void;
+/**
+ * A table head cell that sorts the rows. Clicking the same head reverses it.
+ * The short head fits the narrow column; `note` adds the fuller word under it,
+ * and `title` is the printed Form 1A label on hover.
+ */
+function SortTh({ label, note, title, active, dir, onClick, rowSpan = 2, className = "px-1 py-2", style, color, activeColor }: {
+  label: string; note?: string; title: string; active: boolean; dir: 1 | -1; onClick: () => void;
   rowSpan?: number; className?: string; style?: CSSProperties;
   color: string; activeColor: string;
 }) {
   return (
     <th
       rowSpan={rowSpan}
-      className={`${className} text-[8px] tracking-widest uppercase`}
+      className={`${className} text-[8px] tracking-wide uppercase`}
       style={style}
       aria-sort={active ? (dir === 1 ? "ascending" : "descending") : "none"}
     >
       <button
         type="button"
         onClick={onClick}
-        title={
+        title={`${title} — ${
           active
             ? dir === 1
-              ? "Sorted up. Click again to reverse it."
-              : "Sorted down. Click again to return to the default order."
-            : "Click to sort by this column."
-        }
+              ? "sorted up. Click again to reverse it."
+              : "sorted down. Click again to return to the default order."
+            : "click to sort by this column."
+        }`}
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 3,
           background: "transparent", border: "none", padding: 0, cursor: "pointer",
@@ -1766,7 +1763,14 @@ function SortTh({ label, active, dir, onClick, rowSpan = 2, className = "px-2 py
           color: active ? activeColor : color, fontWeight: active ? 700 : 500,
         }}
       >
-        <span>{label}</span>
+        <span className="flex flex-col items-center leading-tight">
+          <span>{label}</span>
+          {note && note !== label ? (
+            <span style={{ fontSize: 7, letterSpacing: "0.04em", textTransform: "none", fontWeight: 400, opacity: 0.85 }}>
+              {note}
+            </span>
+          ) : null}
+        </span>
         <span aria-hidden="true" style={{ opacity: active ? 1 : 0.35 }}>
           {active ? (dir === 1 ? "▲" : "▼") : "↕"}
         </span>
@@ -1781,9 +1785,9 @@ function StatusTh({ label, value, options, onChange, style, color, activeColor }
   style?: CSSProperties; color: string; activeColor: string;
 }) {
   return (
-    <th className="px-1.5 py-1 text-[8px] tracking-widest uppercase whitespace-nowrap align-middle" style={style}>
+    <th className="px-1.5 py-1 text-[8px] tracking-widest uppercase align-middle overflow-hidden" style={style}>
       {/* The caret is drawn here, so no native arrow covers the label. */}
-      <span className="inline-flex items-center gap-0.5" style={{ color: value === "All" ? color : activeColor }}>
+      <span className="inline-flex items-center gap-0.5" style={{ color: value === "All" ? color : activeColor, maxWidth: "100%" }}>
         <select
           aria-label={`${label} status to show first`}
           title={`Pick a ${label} status. Learners with that status are listed first.`}
@@ -1791,7 +1795,7 @@ function StatusTh({ label, value, options, onChange, style, color, activeColor }
           onChange={e => onChange(e.target.value)}
           style={{
             appearance: "none", WebkitAppearance: "none", background: "transparent",
-            border: 0, padding: "5px 0", minHeight: 24, cursor: "pointer",
+            border: 0, padding: "5px 0", minHeight: 24, cursor: "pointer", maxWidth: "100%",
             fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
             color: "inherit", fontWeight: value === "All" ? 500 : 700,
           }}
@@ -1841,7 +1845,7 @@ function MyRecords({
     v => typeof v === "number" && v >= 8 && v <= 16,
   );
   /** Column the teacher clicked to sort by. `null` keeps the Kinder → Grade 6 order. */
-  const [sort, setSort] = useState<{ key: RecordSortKey; dir: 1 | -1 } | null>(null);
+  const [sort, setSort] = useState<{ key: LearnerSortKey; dir: 1 | -1 } | null>(null);
   /** A BMI or HFA status the teacher wants to see first. "All" keeps the printed order. */
   const [bmiPick, setBmiPick] = useState("All");
   const [hfaPick, setHfaPick] = useState("All");
@@ -1887,7 +1891,7 @@ function MyRecords({
     });
   }, [visible, sort, rank, bmiPick, hfaPick]);
   /** First click sorts up, second sorts down, third restores the default order. */
-  const toggleSort = (key: RecordSortKey) =>
+  const toggleSort = (key: LearnerSortKey) =>
     setSort(prev =>
       prev?.key !== key ? { key, dir: 1 } : prev.dir === 1 ? { key, dir: -1 } : null,
     );
@@ -1896,18 +1900,20 @@ function MyRecords({
   const safePage = Math.min(page, pageCount - 1);
   const visiblePage = ordered.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
   /** One clickable head cell, in this table's palette. */
-  const sortable = (key: RecordSortKey, label: ReactNode, opts?: { rowSpan?: number; className?: string }) => (
+  const sortable = (c: LearnerColumn, opts?: { rowSpan?: number; className?: string }) => (
     <SortTh
-      key={key}
-      label={label}
-      active={sort?.key === key}
+      key={c.key}
+      label={c.head}
+      note={c.note}
+      title={c.print}
+      active={sort?.key === c.key}
       dir={sort?.dir ?? 1}
       rowSpan={opts?.rowSpan ?? 2}
       className={opts?.className ?? "px-2 py-2"}
       style={th}
       color={C.dim}
       activeColor={C.navy}
-      onClick={() => toggleSort(key)}
+      onClick={() => c.key && toggleSort(c.key)}
     />
   );
 
@@ -1947,12 +1953,13 @@ function MyRecords({
   };
   const td = (v: string | number, opts?: { mono?: boolean; color?: string; nowrap?: boolean }) => (
     <td
-      className="px-1.5 py-2 text-center"
+      className="px-1 py-2 text-center"
       style={{
         fontFamily: opts?.mono ? mono : undefined,
         color: opts?.color ?? C.sub,
         borderRight: `1px solid ${C.surface2}`,
-        whiteSpace: opts?.nowrap === false ? "normal" : "nowrap",
+        whiteSpace: opts?.nowrap ? "nowrap" : "normal",
+        overflowWrap: "anywhere",
       }}
     >
       {v === "" || v === undefined ? "—" : v}
@@ -2095,34 +2102,40 @@ function MyRecords({
 
       <div style={{ border: `1px solid ${C.border}`, background: C.surface }} className="overflow-x-auto">
         <table
-          className="w-full text-[10px] border-collapse"
-          style={{ fontSize: tableFont, minWidth: Math.round(1480 * tableFont / 10) }}
+          className="w-full text-[10px] border-collapse table-fixed"
+          style={{ fontSize: tableFont, minWidth: Math.round(LEARNER_TABLE_MIN_WIDTH * tableFont / 10) }}
         >
+          <colgroup>
+            {LEARNER_TABLE_WIDTHS.map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}
+          </colgroup>
           <thead>
             <tr>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>No.</th>
-              {sortable("name", "Name")}
-              {sortable("sex", "Sex")}
-              {sortable("grade", "Grade / Section")}
-              {sortable("dob", <>Date of Birth<br />(MM/DD/YYYY)</>)}
-              {sortable("weighed", <>Date of Weighing<br />(MM/DD/YYYY)</>)}
-              {sortable("age", "Age in Years / Months")}
-              {sortable("weight", "Weight (Kg)")}
-              {sortable("height", "Height (cm)")}
-              {sortable("bmi", "BMI")}
-              <th colSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase text-center" style={th}>Nutritional Status (NS)</th>
-              {sortable("classification", <>Classification of<br />Beneficiary</>)}
-              {sortable("pregnant", <>Pregnant<br />(Yes or No)</>)}
-              {sortable("youngChildren", <>With 0-1 year old<br />children</>)}
-              {sortable("dewormed", <>Dewormed<br />(Yes or No)</>)}
-              {sortable("milkConsent", <>Parent's consent<br />for milk</>)}
-              {sortable("fourPs", <>Participation<br />in 4Ps</>)}
-              {sortable("sbfpPrevious", <>Beneficiary of SBFP<br />in previous years</>)}
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={{ ...th, borderRight: "none" }}>Period / Actions</th>
+              <th rowSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase" style={th}>No.</th>
+              {sortable(COL.name)}
+              {sortable(COL.sex)}
+              {sortable(COL.grade)}
+              {sortable(COL.dob)}
+              {sortable(COL.weighed)}
+              {sortable(COL.age)}
+              {sortable(COL.weight)}
+              {sortable(COL.height)}
+              {sortable(COL.bmi)}
+              <th colSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase text-center" style={th}>Nutritional Status (NS)</th>
+              {sortable(COL.classification)}
+              {sortable(COL.pregnant)}
+              {sortable(COL.youngChildren)}
+              {sortable(COL.dewormed)}
+              {sortable(COL.milkConsent)}
+              {sortable(COL.fourPs)}
+              {sortable(COL.sbfpPrevious)}
+              <th rowSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase" style={{ ...th, borderRight: "none" }}>
+                Period
+                <span className="block" style={{ fontSize: 7, letterSpacing: "0.04em", textTransform: "none", fontWeight: 400, opacity: 0.85 }}>Actions</span>
+              </th>
             </tr>
             <tr>
-              <StatusTh label="BMI-A" value={bmiPick} options={BMI_CHOICES} onChange={setBmiPick} style={th} color={C.dim} activeColor={C.navy} />
-              <StatusTh label="HFA" value={hfaPick} options={HFA_CHOICES} onChange={setHfaPick} style={th} color={C.dim} activeColor={C.navy} />
+              <StatusTh label="BMI-A" value={bmiPick} options={BMI_STATUSES} onChange={setBmiPick} style={th} color={C.dim} activeColor={C.navy} />
+              <StatusTh label="HFA" value={hfaPick} options={HFA_STATUSES} onChange={setHfaPick} style={th} color={C.dim} activeColor={C.navy} />
             </tr>
           </thead>
           <tbody>
@@ -2141,20 +2154,20 @@ function MyRecords({
                   onMouseLeave={e => (e.currentTarget.style.background = gradeBreak ? C.surface2 : "transparent")}
                 >
                   {td(safePage * rowsPerPage + idx + 1, { mono: true, color: C.dim })}
-                  <td className="px-2 py-2 text-left font-medium" style={{ color: C.text, borderRight: `1px solid ${C.surface2}`, whiteSpace: "nowrap" }}>{s.name || "—"}</td>
+                  <td className="px-1.5 py-2 text-left font-medium" style={{ color: C.text, borderRight: `1px solid ${C.surface2}`, whiteSpace: "normal", overflowWrap: "anywhere" }}>{s.name || "—"}</td>
                   {td(s.sex)}
                   {td(s.gradeLevel)}
-                  {td(formatDateMDY(s.dateOfBirth), { mono: true })}
-                  {td(formatDateMDY(s.dateOfWeighing), { mono: true })}
+                  {td(formatDateMDY(s.dateOfBirth), { mono: true, nowrap: true })}
+                  {td(formatDateMDY(s.dateOfWeighing), { mono: true, nowrap: true })}
                   {td(`${s.ageYears || "0"}/${s.ageMonths || "0"}`, { mono: true })}
                   {td(s.weight || "", { mono: true })}
                   {td(s.height || "", { mono: true })}
                   {td(s.bmi || "", { mono: true, color: s.bmi ? C.navy : C.dim })}
                   <td className="px-1.5 py-2 text-center" style={{ borderRight: `1px solid ${C.surface2}` }}>
-                    {s.bmiStatus ? <Pill text={s.bmiStatus} tone={bmiTone(s.bmiStatus)} /> : <span style={{ color: C.dim }}>—</span>}
+                    {s.bmiStatus ? <Pill wrap text={s.bmiStatus} tone={bmiTone(s.bmiStatus)} /> : <span style={{ color: C.dim }}>—</span>}
                   </td>
                   <td className="px-1.5 py-2 text-center" style={{ borderRight: `1px solid ${C.surface2}` }}>
-                    {s.hfaStatus ? <Pill text={s.hfaStatus} tone={bmiTone(s.hfaStatus)} /> : <span style={{ color: C.dim }}>—</span>}
+                    {s.hfaStatus ? <Pill wrap text={s.hfaStatus} tone={bmiTone(s.hfaStatus)} /> : <span style={{ color: C.dim }}>—</span>}
                   </td>
                   {td(s.classificationOfBeneficiary || "")}
                   {td(s.pregnant || "")}
@@ -2163,19 +2176,19 @@ function MyRecords({
                   {td(s.parentConsentMilk || "")}
                   {td(s.fourPs || "")}
                   {td(s.sbfpPreviousYears || "")}
-                  <td className="px-2 py-2" style={{ whiteSpace: "nowrap" }}>
-                    <div className="flex items-center gap-2 justify-center">
+                  <td className="px-1.5 py-2" style={{ whiteSpace: "normal" }}>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 justify-center">
                       {s.period ? (
                         <Pill
                           text={s.period}
                           tone={s.period === "Baseline" ? "navy" : s.period === "Midline" ? "warn" : "good"}
                         />
                       ) : null}
-                      <span className="row-actions flex items-center gap-1.5">
+                      <span className="row-actions flex flex-wrap items-center justify-center gap-1.5">
                         <button
                           aria-label={`Edit ${s.name || "this learner"}'s record`}
                           onClick={() => onEdit(s)}
-                          className="text-[11px] px-2.5 py-1 rounded-sm cursor-pointer border transition-colors"
+                          className="text-[10px] px-1.5 py-0.5 rounded-sm cursor-pointer border transition-colors"
                           style={{ background: C.surface2, color: C.sub, borderColor: C.border }}
                           onMouseEnter={e => { e.currentTarget.style.color = C.text; e.currentTarget.style.borderColor = C.dim; }}
                           onMouseLeave={e => { e.currentTarget.style.color = C.sub; e.currentTarget.style.borderColor = C.border; }}
@@ -2185,7 +2198,7 @@ function MyRecords({
                         <button
                           aria-label={`Delete ${s.name || "this learner"}'s record`}
                           onClick={() => setPendingDelete(s)}
-                          className="text-[11px] px-2.5 py-1 rounded-sm cursor-pointer border transition-colors"
+                          className="text-[10px] px-1.5 py-0.5 rounded-sm cursor-pointer border transition-colors"
                           style={{ background: "transparent", color: C.danger, borderColor: C.danger + "55" }}
                           onMouseEnter={e => { e.currentTarget.style.background = C.danger; e.currentTarget.style.color = "#fff"; }}
                           onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = C.danger; }}
@@ -2200,7 +2213,7 @@ function MyRecords({
             })}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={20} className="px-4 py-10 text-center text-sm" style={{ color: C.dim }}>
+                <td colSpan={LEARNER_TABLE_COLUMNS.length} className="px-4 py-10 text-center text-sm" style={{ color: C.dim }}>
                   {mine.length === 0
                     ? "No learner records yet — use Add Student to encode the first one."
                     : "No record matches those filters."}

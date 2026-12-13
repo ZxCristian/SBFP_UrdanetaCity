@@ -14,6 +14,14 @@ import { UserButton } from "@/lib/auth/gates";
 import { usePersistedState } from "@/lib/use-persisted-state";
 import { useAccess } from "@/lib/use-access";
 import { formatSchoolYear } from "@/lib/sbfp-years";
+import {
+  COL,
+  LEARNER_TABLE_COLUMNS,
+  LEARNER_TABLE_MIN_WIDTH,
+  LEARNER_TABLE_WIDTHS,
+  type LearnerColumn,
+  type LearnerSortKey,
+} from "@/lib/records-table";
 import { learnerProblem } from "@/lib/sbfp-validation";
 import {
   createSchoolEntry,
@@ -30,6 +38,7 @@ import AccountsPanel from "@/components/accounts-panel";
 import AuditLog from "@/components/audit-log";
 import SchoolYears from "@/components/school-years";
 import { ConfirmDialog, type ConfirmPalette } from "@/components/confirm-dialog";
+import { ViewStudentDialog } from "@/components/view-student-dialog";
 import { Form2Sheet } from "@/components/form2-sheet";
 import { ImportLearnersDialog } from "@/components/import-learners-dialog";
 import { manualTotal, useForm2Extras } from "@/lib/use-form2-extras";
@@ -1672,13 +1681,6 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
 
 // ── Table sorting ─────────────────────────────────────────────────────────────
 
-/** Columns a learner table can be sorted by when its head is clicked. */
-type RecordSortKey =
-  | "name" | "sex" | "grade" | "dob" | "weighed" | "age" | "weight" | "height"
-  | "bmi" | "bmiStatus" | "hfaStatus"
-  | "classification" | "pregnant" | "youngChildren" | "dewormed"
-  | "milkConsent" | "fourPs" | "sbfpPrevious";
-
 const numOf = (v: string) => {
   const n = parseFloat(v);
   return Number.isFinite(n) ? n : -1;
@@ -1693,13 +1695,6 @@ const dateNum = (v: string) => {
 const ageMonthsOf = (s: Student) =>
   Math.max(0, numOf(s.ageYears)) * 12 + Math.max(0, numOf(s.ageMonths));
 
-/** The printed order of the two status columns: worst first, a blank status last. */
-const BMI_ORDER = ["Severely Wasted", "Wasted", "Normal", "Overweight", "Obese"];
-const HFA_ORDER = ["Severely Stunted", "Stunted", "Normal", "Tall"];
-/** The statuses the BMI and HFA selects offer, in the printed order. */
-const BMI_CHOICES = ["Severely Wasted", "Wasted", "Normal", "Overweight + Obese"];
-const HFA_CHOICES = HFA_ORDER;
-
 /** Where a status sits in a printed order. A blank or unknown status comes last. */
 const statusRank = (value: string, order: string[]) => {
   const i = order.findIndex(s => value.toLowerCase().startsWith(s.toLowerCase()));
@@ -1708,10 +1703,7 @@ const statusRank = (value: string, order: string[]) => {
 
 /** True when a learner's status is the one picked in the BMI or HFA select. */
 const statusIs = (value: string, pick: string) =>
-  pick !== "All" &&
-  (pick === "Overweight + Obese"
-    ? /overweight|obese/i.test(value)
-    : value.toLowerCase().startsWith(pick.toLowerCase()));
+  pick !== "All" && value.toLowerCase().startsWith(pick.toLowerCase());
 
 /** A blank answer sorts after Yes and No, not before them. */
 const orLast = (v: string) => v || "~";
@@ -1720,7 +1712,7 @@ const orLast = (v: string) => v || "~";
  * The value a column sorts by. Grade uses the row's place in the default
  * Kinder → Grade 6 order, so a SPED list keeps its own grade order.
  */
-const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>): string | number => {
+const sortValueOf = (s: Student, key: LearnerSortKey, rank: Map<string, number>): string | number => {
   switch (key) {
     case "name": return s.name.toLowerCase();
     case "grade": return rank.get(s.id) ?? 0;
@@ -1731,8 +1723,8 @@ const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>):
     case "height": return numOf(s.height);
     case "bmi": return numOf(s.bmi);
     case "sex": return s.sex || "—";
-    case "bmiStatus": return statusRank(s.bmiStatus, BMI_ORDER);
-    case "hfaStatus": return statusRank(s.hfaStatus, HFA_ORDER);
+    case "bmiStatus": return statusRank(s.bmiStatus, BMI_STATUSES);
+    case "hfaStatus": return statusRank(s.hfaStatus, HFA_STATUSES);
     case "classification": return orLast(s.classificationOfBeneficiary);
     case "pregnant": return orLast(s.pregnant);
     case "youngChildren": return orLast(s.hasYoungChildren);
@@ -1743,29 +1735,33 @@ const sortValueOf = (s: Student, key: RecordSortKey, rank: Map<string, number>):
   }
 };
 
-/** A table head cell that sorts the rows. Clicking the same head reverses it. */
-function SortTh({ label, active, dir, onClick, rowSpan = 2, className = "px-2 py-2", style, color, activeColor }: {
-  label: ReactNode; active: boolean; dir: 1 | -1; onClick: () => void;
+/**
+ * A table head cell that sorts the rows. Clicking the same head reverses it.
+ * The short head fits the narrow column; `note` adds the fuller word under it,
+ * and `title` is the printed Form 1A label on hover.
+ */
+function SortTh({ label, note, title, active, dir, onClick, rowSpan = 2, className = "px-1 py-2", style, color, activeColor }: {
+  label: string; note?: string; title: string; active: boolean; dir: 1 | -1; onClick: () => void;
   rowSpan?: number; className?: string; style?: CSSProperties;
   color: string; activeColor: string;
 }) {
   return (
     <th
       rowSpan={rowSpan}
-      className={`${className} text-[8px] tracking-widest uppercase`}
+      className={`${className} text-[8px] tracking-wide uppercase`}
       style={style}
       aria-sort={active ? (dir === 1 ? "ascending" : "descending") : "none"}
     >
       <button
         type="button"
         onClick={onClick}
-        title={
+        title={`${title} — ${
           active
             ? dir === 1
-              ? "Sorted up. Click again to reverse it."
-              : "Sorted down. Click again to return to the default order."
-            : "Click to sort by this column."
-        }
+              ? "sorted up. Click again to reverse it."
+              : "sorted down. Click again to return to the default order."
+            : "click to sort by this column."
+        }`}
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 3,
           background: "transparent", border: "none", padding: 0, cursor: "pointer",
@@ -1773,7 +1769,14 @@ function SortTh({ label, active, dir, onClick, rowSpan = 2, className = "px-2 py
           color: active ? activeColor : color, fontWeight: active ? 700 : 500,
         }}
       >
-        <span>{label}</span>
+        <span className="flex flex-col items-center leading-tight">
+          <span>{label}</span>
+          {note && note !== label ? (
+            <span style={{ fontSize: 7, letterSpacing: "0.04em", textTransform: "none", fontWeight: 400, opacity: 0.85 }}>
+              {note}
+            </span>
+          ) : null}
+        </span>
         <span aria-hidden="true" style={{ opacity: active ? 1 : 0.35 }}>
           {active ? (dir === 1 ? "▲" : "▼") : "↕"}
         </span>
@@ -1788,9 +1791,9 @@ function StatusTh({ label, value, options, onChange, style, color, activeColor }
   style?: CSSProperties; color: string; activeColor: string;
 }) {
   return (
-    <th className="px-1.5 py-1 text-[8px] tracking-widest uppercase whitespace-nowrap align-middle" style={style}>
+    <th className="px-1.5 py-1 text-[8px] tracking-widest uppercase align-middle overflow-hidden" style={style}>
       {/* The caret is drawn here, so no native arrow covers the label. */}
-      <span className="inline-flex items-center gap-0.5" style={{ color: value === "All" ? color : activeColor }}>
+      <span className="inline-flex items-center gap-0.5" style={{ color: value === "All" ? color : activeColor, maxWidth: "100%" }}>
         <select
           aria-label={`${label} status to show first`}
           title={`Pick a ${label} status. Learners with that status are listed first.`}
@@ -1798,7 +1801,7 @@ function StatusTh({ label, value, options, onChange, style, color, activeColor }
           onChange={e => onChange(e.target.value)}
           style={{
             appearance: "none", WebkitAppearance: "none", background: "transparent",
-            border: 0, padding: "5px 0", minHeight: 24, cursor: "pointer",
+            border: 0, padding: "5px 0", minHeight: 24, cursor: "pointer", maxWidth: "100%",
             fontSize: 8, letterSpacing: "0.1em", textTransform: "uppercase",
             color: "inherit", fontWeight: value === "All" ? 500 : 700,
           }}
@@ -1825,7 +1828,6 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
   const [exporting, setExporting] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-  /** Rows per page. `Infinity` is the "All" choice: every filtered record. */
   /** Rows per page, remembered across reloads. "All" is the every-record choice. */
   const [pageSizeChoice, setPageSizeChoice] = usePersistedState<number | "All">(
     "sbfp.admin.records.pageSize",
@@ -1835,8 +1837,10 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
   const pageSize = pageSizeChoice === "All" ? Infinity : pageSizeChoice;
   /** The learner whose ✕ was clicked — nothing is removed until this is confirmed. */
   const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
+  /** The learner whose row was clicked, shown in the read-only view. */
+  const [viewing, setViewing] = useState<Student | null>(null);
   /** Column the division office clicked to sort by. `null` keeps the Kinder → Grade 6 order. */
-  const [sort, setSort] = useState<{ key: RecordSortKey; dir: 1 | -1 } | null>(null);
+  const [sort, setSort] = useState<{ key: LearnerSortKey; dir: 1 | -1 } | null>(null);
   /** A BMI or HFA status the division office wants to see first. "All" keeps the printed order. */
   const [bmiPick, setBmiPick] = useState("All");
   const [hfaPick, setHfaPick] = useState("All");
@@ -1878,7 +1882,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
     });
   }, [filtered, sort, bmiPick, hfaPick]);
   /** First click sorts up, second sorts down, third restores the default order. */
-  const toggleSort = (key: RecordSortKey) =>
+  const toggleSort = (key: LearnerSortKey) =>
     setSort(prev =>
       prev?.key !== key ? { key, dir: 1 } : prev.dir === 1 ? { key, dir: -1 } : null,
     );
@@ -1893,27 +1897,30 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
     background: t.surfaceDeep, verticalAlign: "middle",
   };
   const td = (v: string | number, opts?: { mono?: boolean; color?: string; nowrap?: boolean }) => (
-    <td className="px-1.5 py-2 text-center" style={{
+    <td className="px-1 py-2 text-center" style={{
       fontFamily: opts?.mono ? "'JetBrains Mono',monospace" : undefined,
       color: opts?.color ?? t.sub,
       borderRight: `1px solid ${t.surfaceDeep}`,
-      whiteSpace: opts?.nowrap === false ? "normal" : "nowrap",
+      whiteSpace: opts?.nowrap ? "nowrap" : "normal",
+      overflowWrap: "anywhere",
     }}>{v === "" || v === undefined ? "—" : v}</td>
   );
 
   /** One clickable head cell, in this console's palette. */
-  const sortable = (key: RecordSortKey, label: ReactNode, opts?: { rowSpan?: number; className?: string }) => (
+  const sortable = (c: LearnerColumn, opts?: { rowSpan?: number; className?: string }) => (
     <SortTh
-      key={key}
-      label={label}
-      active={sort?.key === key}
+      key={c.key}
+      label={c.head}
+      note={c.note}
+      title={c.print}
+      active={sort?.key === c.key}
       dir={sort?.dir ?? 1}
       rowSpan={opts?.rowSpan ?? 2}
       className={opts?.className ?? "px-2 py-2"}
       style={th}
       color={t.sub}
       activeColor={t.accent}
-      onClick={() => toggleSort(key)}
+      onClick={() => c.key && toggleSort(c.key)}
     />
   );
 
@@ -1923,7 +1930,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
         <div>
           <h1 className="text-lg font-semibold" style={{ color: t.text }}>Student Records</h1>
           <p className="text-xs mt-0.5" style={{ color: t.sub }}>
-            {school.name} · SBFP Form 1A · {sort ? "sorted by the column you clicked" : "sorted Kinder → Grade 6 · click a column head to sort"} · {uniqueStudentCount} students · {students.length} period records
+            {school.name} · SBFP Form 1A · {sort ? "sorted by the column you clicked" : "sorted Kinder → Grade 6 · click a column head to sort"} · {uniqueStudentCount} students · {students.length} period records · click a student to view the record
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
@@ -1992,32 +1999,38 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
         Swipe the table sideways to see every column →
       </p>
       <div style={{ border: `1px solid ${t.border}`, background: t.surface }} className="overflow-x-auto">
-        <table className="w-full text-[10px] min-w-[1480px] border-collapse">
+        <table className="w-full text-[10px] border-collapse table-fixed" style={{ minWidth: LEARNER_TABLE_MIN_WIDTH }}>
+          <colgroup>
+            {LEARNER_TABLE_WIDTHS.map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}
+          </colgroup>
           <thead>
             <tr>
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={th}>No.</th>
-              {sortable("name", "Name")}
-              {sortable("sex", "Sex")}
-              {sortable("grade", "Grade / Section")}
-              {sortable("dob", <>Date of Birth<br/>(MM/DD/YYYY)</>)}
-              {sortable("weighed", <>Date of Weighing<br/>(MM/DD/YYYY)</>)}
-              {sortable("age", "Age in Years / Months")}
-              {sortable("weight", "Weight (Kg)")}
-              {sortable("height", "Height (cm)")}
-              {sortable("bmi", "BMI")}
-              <th colSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase text-center" style={th}>Nutritional Status (NS)</th>
-              {sortable("classification", <>Classification of<br/>Beneficiary</>)}
-              {sortable("pregnant", <>Pregnant<br/>(Yes or No)</>)}
-              {sortable("youngChildren", <>With 0-1 year old<br/>children</>)}
-              {sortable("dewormed", <>Dewormed<br/>(Yes or No)</>)}
-              {sortable("milkConsent", <>Parent's consent<br/>for milk</>)}
-              {sortable("fourPs", <>Participation<br/>in 4Ps</>)}
-              {sortable("sbfpPrevious", <>Beneficiary of SBFP<br/>in previous years</>)}
-              <th rowSpan={2} className="px-2 py-2 text-[8px] tracking-widest uppercase" style={{ ...th, borderRight: "none" }}>Period / Actions</th>
+              <th rowSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase" style={th}>No.</th>
+              {sortable(COL.name)}
+              {sortable(COL.sex)}
+              {sortable(COL.grade)}
+              {sortable(COL.dob)}
+              {sortable(COL.weighed)}
+              {sortable(COL.age)}
+              {sortable(COL.weight)}
+              {sortable(COL.height)}
+              {sortable(COL.bmi)}
+              <th colSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase text-center" style={th}>Nutritional Status (NS)</th>
+              {sortable(COL.classification)}
+              {sortable(COL.pregnant)}
+              {sortable(COL.youngChildren)}
+              {sortable(COL.dewormed)}
+              {sortable(COL.milkConsent)}
+              {sortable(COL.fourPs)}
+              {sortable(COL.sbfpPrevious)}
+              <th rowSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase" style={{ ...th, borderRight: "none" }}>
+                Period
+                <span className="block" style={{ fontSize: 7, letterSpacing: "0.04em", textTransform: "none", fontWeight: 400, opacity: 0.85 }}>Actions</span>
+              </th>
             </tr>
             <tr>
-              <StatusTh label="BMI-A" value={bmiPick} options={BMI_CHOICES} onChange={setBmiPick} style={th} color={t.sub} activeColor={t.accent} />
-              <StatusTh label="HFA" value={hfaPick} options={HFA_CHOICES} onChange={setHfaPick} style={th} color={t.sub} activeColor={t.accent} />
+              <StatusTh label="BMI-A" value={bmiPick} options={BMI_STATUSES} onChange={setBmiPick} style={th} color={t.sub} activeColor={t.accent} />
+              <StatusTh label="HFA" value={hfaPick} options={HFA_STATUSES} onChange={setHfaPick} style={th} color={t.sub} activeColor={t.accent} />
             </tr>
           </thead>
           <tbody>
@@ -2026,18 +2039,31 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
               const gradeBreak = !sort && prev && prev.gradeLevel !== s.gradeLevel;
               return (
                 <tr key={s.id} className="group"
+                  onClick={() => setViewing(s)}
+                  title="Click to view this student"
                   style={{
                     borderBottom: `1px solid ${t.surfaceDeep}`,
                     background: gradeBreak ? t.surfaceDeep : "transparent",
+                    cursor: "pointer",
                   }}
                   onMouseEnter={e => (e.currentTarget.style.background = t.hover)}
                   onMouseLeave={e => (e.currentTarget.style.background = gradeBreak ? t.surfaceDeep : "transparent")}>
                   {td(safePage * rowsPerPage + idx + 1, { mono: true, color: t.dim })}
-                  <td className="px-2 py-2 text-left font-medium" style={{ color: t.text, borderRight: `1px solid ${t.surfaceDeep}`, whiteSpace: "nowrap" }}>{s.name || "—"}</td>
+                  <td className="px-1.5 py-2 text-left font-medium" style={{ color: t.text, borderRight: `1px solid ${t.surfaceDeep}`, whiteSpace: "normal", overflowWrap: "anywhere" }}>
+                    <button
+                      type="button"
+                      onClick={e => { e.stopPropagation(); setViewing(s); }}
+                      className="text-left font-medium cursor-pointer"
+                      title={`View ${s.name || "this student"}'s record`}
+                      style={{ color: t.text, background: "transparent", border: 0, padding: 0, font: "inherit" }}
+                    >
+                      {s.name || "—"}
+                    </button>
+                  </td>
                   {td(s.sex)}
                   {td(s.gradeLevel)}
-                  {td(formatDateMDY(s.dateOfBirth), { mono: true })}
-                  {td(formatDateMDY(s.dateOfWeighing), { mono: true })}
+                  {td(formatDateMDY(s.dateOfBirth), { mono: true, nowrap: true })}
+                  {td(formatDateMDY(s.dateOfWeighing), { mono: true, nowrap: true })}
                   {td(`${s.ageYears || "0"}/${s.ageMonths || "0"}`, { mono: true })}
                   {td(s.weight || "", { mono: true })}
                   {td(s.height || "", { mono: true })}
@@ -2055,19 +2081,19 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
                   {td(s.parentConsentMilk || "")}
                   {td(s.fourPs || "")}
                   {td(s.sbfpPreviousYears || "")}
-                  <td className="px-2 py-2" style={{ whiteSpace: "nowrap" }}>
-                    <div className="flex items-center gap-2 justify-center">
+                  <td className="px-1.5 py-2" style={{ whiteSpace: "normal" }}>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 justify-center">
                       {s.period ? <Pill label={s.period} color={t.period[s.period]} /> : null}
                       {/* Row actions: hover / keyboard focus reveals them, touch keeps them. */}
                       <span className="row-actions flex items-center gap-1.5">
                         <button aria-label={`Edit ${s.name || "this learner"}'s record`}
-                          onClick={() => { onEdit(s); setView("entry"); }}
+                          onClick={e => { e.stopPropagation(); onEdit(s); setView("entry"); }}
                           className="text-[11px] px-2.5 py-1 rounded-sm cursor-pointer border transition-colors"
                           style={{ background:t.surface2, color:t.sub, borderColor:t.border }}
                           onMouseEnter={e=>{ e.currentTarget.style.color=t.text; e.currentTarget.style.borderColor=t.dim; }}
                           onMouseLeave={e=>{ e.currentTarget.style.color=t.sub; e.currentTarget.style.borderColor=t.border; }}>Edit</button>
                         <button aria-label={`Delete ${s.name || "this learner"}'s record`}
-                          onClick={() => setPendingDelete(s)}
+                          onClick={e => { e.stopPropagation(); setPendingDelete(s); }}
                           className="text-[11px] px-2.5 py-1 rounded-sm cursor-pointer border transition-colors"
                           style={{ background:"transparent", color:t.danger, borderColor:t.danger+"55" }}
                           onMouseEnter={e=>{ e.currentTarget.style.background=t.danger; e.currentTarget.style.color=t.isDark ? "#100505" : "#ffffff"; }}
@@ -2079,7 +2105,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
               );
             })}
             {filtered.length === 0 && (
-              <tr><td colSpan={21} className="px-4 py-10 text-center text-sm" style={{ color: t.sub }}>No students found.</td></tr>
+              <tr><td colSpan={LEARNER_TABLE_COLUMNS.length} className="px-4 py-10 text-center text-sm" style={{ color: t.sub }}>No students found.</td></tr>
             )}
           </tbody>
         </table>
@@ -2103,6 +2129,29 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
           </div>
         </div>
       )}
+
+      <ViewStudentDialog
+        student={viewing}
+        schoolName={school.name}
+        palette={{
+          surface: t.surface,
+          surface2: t.surface2,
+          border: t.border,
+          text: t.text,
+          sub: t.sub,
+          dim: t.dim,
+          accent: t.accent,
+          accentBg: t.accentBg,
+          accentText: t.accentText,
+          danger: t.danger,
+          period: t.period,
+          bmi: t.bmi,
+          hfa: t.hfa,
+        }}
+        onClose={() => setViewing(null)}
+        onEdit={s => { setViewing(null); onEdit(s); setView("entry"); }}
+        onDelete={s => { setViewing(null); setPendingDelete(s); }}
+      />
 
       <ConfirmDialog
         open={pendingDelete !== null}
