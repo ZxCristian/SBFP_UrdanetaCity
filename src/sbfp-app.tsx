@@ -41,6 +41,7 @@ import { ConfirmDialog, type ConfirmPalette } from "@/components/confirm-dialog"
 import { ViewStudentDialog } from "@/components/view-student-dialog";
 import { Form2Sheet } from "@/components/form2-sheet";
 import { ImportLearnersDialog } from "@/components/import-learners-dialog";
+import { ImportFormImageDialog } from "@/components/import-form-image-dialog";
 import { manualTotal, useForm2Extras } from "@/lib/use-form2-extras";
 import {
   BMI_STATUSES,
@@ -1207,6 +1208,8 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
   const [previousSy, setPreviousSy] = useState<string | null>(null);
   /** The Form 1A workbook import opened from this screen. */
   const [importOpen, setImportOpen] = useState(false);
+  /** The Form 1A picture import (read on this device, then checked). */
+  const [imageImportOpen, setImageImportOpen] = useState(false);
   const [importNotice, setImportNotice] = useState<{
     count: number; period: Period; invalid: number; duplicates: number; fileName: string;
   } | null>(null);
@@ -1414,6 +1417,22 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
 
   const handleCancel = () => { clearEditing(); setView("records"); };
 
+  /** Save one checked import (Excel or picture) through the bulk endpoint. */
+  const completeImport = async (
+    rows: Student[],
+    importedPeriod: Period,
+    summary: { invalid: number; duplicates: number; fileName: string },
+  ) => {
+    const result = await saveLearnerRecords({
+      data: { schoolId: school.id, records: rows },
+    });
+    if (!result.ok) throw new Error(result.message);
+    onBulkImported(rows);
+    setImportOpen(false);
+    setImageImportOpen(false);
+    setImportNotice({ count: rows.length, period: importedPeriod, ...summary });
+  };
+
   const ageYrs = parseInt(form.ageYears) || 0;
 
   /** Why the WHO auto-status cannot be worked out yet, or null when it can. */
@@ -1435,14 +1454,24 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
         <div className="flex flex-col items-end gap-1">
           <div className="flex items-center gap-2 flex-wrap justify-end">
             {!editingStudent && (
-              <button
-                type="button"
-                onClick={() => { setImportOpen(true); setImportNotice(null); }}
-                className="px-3 py-1.5 text-xs font-semibold rounded-sm cursor-pointer border transition-colors"
-                style={{ background: t.surface, color: t.accent, borderColor: t.accent + "55" }}
-              >
-                ↑ Import Excel
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => { setImportOpen(true); setImportNotice(null); }}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-sm cursor-pointer border transition-colors"
+                  style={{ background: t.surface, color: t.accent, borderColor: t.accent + "55" }}
+                >
+                  ↑ Import Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setImageImportOpen(true); setImportNotice(null); }}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-sm cursor-pointer border transition-colors"
+                  style={{ background: t.surface, color: t.accent, borderColor: t.accent + "55" }}
+                >
+                  ▣ Import Image
+                </button>
+              </>
             )}
             <div ref={periodRef} className="flex gap-1.5" tabIndex={-1}
               style={periodError ? { outline: `2px solid ${t.danger}`, outlineOffset: 2, borderRadius: 4, padding: 2 } : undefined}>
@@ -1664,15 +1693,18 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
           existing={students.filter((student) => student.schoolId === school.id)}
           initialPeriod={period}
           onClose={() => setImportOpen(false)}
-          onImported={async (rows, importedPeriod, summary) => {
-            const result = await saveLearnerRecords({
-              data: { schoolId: school.id, records: rows },
-            });
-            if (!result.ok) throw new Error(result.message);
-            onBulkImported(rows);
-            setImportOpen(false);
-            setImportNotice({ count: rows.length, period: importedPeriod, ...summary });
-          }}
+          onImported={completeImport}
+        />
+      )}
+      {imageImportOpen && (
+        <ImportFormImageDialog
+          t={t}
+          school={school}
+          sy={activeSy}
+          existing={students.filter((student) => student.schoolId === school.id)}
+          initialPeriod={period}
+          onClose={() => setImageImportOpen(false)}
+          onImported={completeImport}
         />
       )}
     </div>
@@ -2023,10 +2055,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
               {sortable(COL.milkConsent)}
               {sortable(COL.fourPs)}
               {sortable(COL.sbfpPrevious)}
-              <th rowSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase" style={{ ...th, borderRight: "none" }}>
-                Period
-                <span className="block" style={{ fontSize: 7, letterSpacing: "0.04em", textTransform: "none", fontWeight: 400, opacity: 0.85 }}>Actions</span>
-              </th>
+              <th rowSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase" style={{ ...th, borderRight: "none" }}>Period</th>
             </tr>
             <tr>
               <StatusTh label="BMI-A" value={bmiPick} options={BMI_STATUSES} onChange={setBmiPick} style={th} color={t.sub} activeColor={t.accent} />
@@ -2082,24 +2111,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, active
                   {td(s.fourPs || "")}
                   {td(s.sbfpPreviousYears || "")}
                   <td className="px-1.5 py-2" style={{ whiteSpace: "normal" }}>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 justify-center">
-                      {s.period ? <Pill label={s.period} color={t.period[s.period]} /> : null}
-                      {/* Row actions: hover / keyboard focus reveals them, touch keeps them. */}
-                      <span className="row-actions flex items-center gap-1.5">
-                        <button aria-label={`Edit ${s.name || "this learner"}'s record`}
-                          onClick={e => { e.stopPropagation(); onEdit(s); setView("entry"); }}
-                          className="text-[11px] px-2.5 py-1 rounded-sm cursor-pointer border transition-colors"
-                          style={{ background:t.surface2, color:t.sub, borderColor:t.border }}
-                          onMouseEnter={e=>{ e.currentTarget.style.color=t.text; e.currentTarget.style.borderColor=t.dim; }}
-                          onMouseLeave={e=>{ e.currentTarget.style.color=t.sub; e.currentTarget.style.borderColor=t.border; }}>Edit</button>
-                        <button aria-label={`Delete ${s.name || "this learner"}'s record`}
-                          onClick={e => { e.stopPropagation(); setPendingDelete(s); }}
-                          className="text-[11px] px-2.5 py-1 rounded-sm cursor-pointer border transition-colors"
-                          style={{ background:"transparent", color:t.danger, borderColor:t.danger+"55" }}
-                          onMouseEnter={e=>{ e.currentTarget.style.background=t.danger; e.currentTarget.style.color=t.isDark ? "#100505" : "#ffffff"; }}
-                          onMouseLeave={e=>{ e.currentTarget.style.background="transparent"; e.currentTarget.style.color=t.danger; }}>Delete</button>
-                      </span>
-                    </div>
+                    {s.period ? <Pill label={s.period} color={t.period[s.period]} /> : null}
                   </td>
                 </tr>
               );

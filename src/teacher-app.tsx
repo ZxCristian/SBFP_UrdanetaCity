@@ -68,18 +68,15 @@ import {
   newFeedbackId,
   newRecordId,
   profileStatus,
-  removeRecord,
   restoreRecord,
   saveProfile,
   sendFeedback,
-  updateRecord,
   useTeacherStore,
 } from "@/lib/sbfp-store";
 import type { TeacherProfile } from "@/lib/sbfp-store";
 import { useStripCredentialQuery } from "@/lib/credential-url";
 import { useAccess } from "@/lib/use-access";
 import type { Access } from "@/lib/use-access";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CookieNotice } from "@/components/cookie-notice";
 import { Form2Sheet } from "@/components/form2-sheet";
 import { manualTotal, useForm2Extras } from "@/lib/use-form2-extras";
@@ -1224,21 +1221,11 @@ function AccountCard({ profile }: { profile: TeacherProfile }) {
 
 // ── Data entry ────────────────────────────────────────────────────────────────
 
-function DataEntry({
-  school,
-  editing,
-  clearEditing,
-  goRecords,
-}: {
-  school: School;
-  editing: Student | null;
-  clearEditing: () => void;
-  goRecords: () => void;
-}) {
+function DataEntry({ school, goRecords }: { school: School; goRecords: () => void }) {
   const activeSy = useTeacherStore().activeSy;
-  const [period, setPeriod] = useState<Period | null>(editing?.period ?? null);
+  const [period, setPeriod] = useState<Period | null>(null);
   const [form, setForm] = useState<Omit<Student, "id">>(() =>
-    editing ? { ...editing } : EMPTY_STUDENT(school.id, "", activeSy),
+    EMPTY_STUDENT(school.id, "", activeSy),
   );
   const [saved, setSaved] = useState(false);
   const [periodError, setPeriodError] = useState(false);
@@ -1259,24 +1246,6 @@ function DataEntry({
   const manualStatus = useRef({ bmi: false, hfa: false });
   const resetManualStatus = () => { manualStatus.current = { bmi: false, hfa: false }; };
 
-  // Opening a row for editing from My Records repopulates the form with it.
-  useEffect(() => {
-    resetManualStatus();
-    previousTouched.current = false;
-    autoPrevious.current = false;
-    setPreviousSy(null);
-    if (editing) {
-      const loaded = { ...editing };
-      // Only a male learner is locked to "No"; an older row saved under the
-      // old age-10 rule keeps whatever is stored until someone edits the age.
-      if (mustNotBePregnant(loaded.sex)) loaded.pregnant = "No";
-      setForm(loaded);
-      setPeriod(editing.period);
-      setPeriodError(false);
-      setNameError(false);
-    }
-  }, [editing]);
-
   const grades = getGrades(school);
 
   // "SBFP beneficiary in previous years?" is answered from the archive: once a
@@ -1285,7 +1254,6 @@ function DataEntry({
   // lookup is debounced, returns only the year, and never overrides a choice
   // the teacher has made herself.
   useEffect(() => {
-    if (editing) return;
     const name = form.name.trim();
     if (name.length < 3) {
       if (autoPrevious.current) {
@@ -1329,7 +1297,7 @@ function DataEntry({
       live = false;
       clearTimeout(timer);
     };
-  }, [form.name, form.dateOfBirth, editing]);
+  }, [form.name, form.dateOfBirth]);
 
   /**
    * Same rules as the district console's Data Entry: ages from the date of
@@ -1409,12 +1377,6 @@ function DataEntry({
       return;
     }
     setFormError("");
-    if (editing) {
-      updateRecord(editing.id, { ...form, period });
-      clearEditing();
-      goRecords();
-      return;
-    }
     addRecord({ ...form, period, id: newRecordId() });
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
@@ -1451,7 +1413,7 @@ function DataEntry({
   return (
     <div className="flex flex-col gap-5">
       <Card
-        title={editing ? "Edit learner record" : "Data Entry"}
+        title="Data Entry"
         subtitle={school.name}
         action={
           <div className="flex items-center gap-3">
@@ -1655,12 +1617,8 @@ function DataEntry({
           })}
         </div>
         <div className="flex items-center gap-3 mt-6 flex-wrap">
-          <Button onClick={save}>{editing ? "Update record" : "Save learner record"}</Button>
-          {editing ? (
-            <Button tone="ghost" onClick={() => { clearEditing(); goRecords(); }}>Cancel</Button>
-          ) : (
-            <Button tone="ghost" onClick={clear}>Clear form</Button>
-          )}
+          <Button onClick={save}>Save learner record</Button>
+          <Button tone="ghost" onClick={clear}>Clear form</Button>
           {saved && <span style={{ fontSize: 12, color: C.good, fontWeight: 600 }}>✓ Saved</span>}
         </div>
         {formError && (
@@ -1815,11 +1773,9 @@ function StatusTh({ label, value, options, onChange, style, color, activeColor }
 
 function MyRecords({
   school,
-  onEdit,
   goEntry,
 }: {
   school: School;
-  onEdit: (s: Student) => void;
   goEntry: () => void;
 }) {
   const store = useTeacherStore();
@@ -1834,8 +1790,6 @@ function MyRecords({
     v => v === "All" || (typeof v === "number" && Number.isFinite(v) && v > 0),
   );
   const pageSize = pageSizeChoice === "All" ? Infinity : pageSizeChoice;
-  /** The record the teacher asked to delete — nothing is removed until she confirms. */
-  const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   /** Table text size in px, remembered across reloads. The A− and A+ buttons change it. */
@@ -2128,10 +2082,7 @@ function MyRecords({
               {sortable(COL.milkConsent)}
               {sortable(COL.fourPs)}
               {sortable(COL.sbfpPrevious)}
-              <th rowSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase" style={{ ...th, borderRight: "none" }}>
-                Period
-                <span className="block" style={{ fontSize: 7, letterSpacing: "0.04em", textTransform: "none", fontWeight: 400, opacity: 0.85 }}>Actions</span>
-              </th>
+              <th rowSpan={2} className="px-1 py-2 text-[8px] tracking-wide uppercase" style={{ ...th, borderRight: "none" }}>Period</th>
             </tr>
             <tr>
               <StatusTh label="BMI-A" value={bmiPick} options={BMI_STATUSES} onChange={setBmiPick} style={th} color={C.dim} activeColor={C.navy} />
@@ -2177,36 +2128,12 @@ function MyRecords({
                   {td(s.fourPs || "")}
                   {td(s.sbfpPreviousYears || "")}
                   <td className="px-1.5 py-2" style={{ whiteSpace: "normal" }}>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 justify-center">
-                      {s.period ? (
-                        <Pill
-                          text={s.period}
-                          tone={s.period === "Baseline" ? "navy" : s.period === "Midline" ? "warn" : "good"}
-                        />
-                      ) : null}
-                      <span className="row-actions flex flex-wrap items-center justify-center gap-1.5">
-                        <button
-                          aria-label={`Edit ${s.name || "this learner"}'s record`}
-                          onClick={() => onEdit(s)}
-                          className="text-[10px] px-1.5 py-0.5 rounded-sm cursor-pointer border transition-colors"
-                          style={{ background: C.surface2, color: C.sub, borderColor: C.border }}
-                          onMouseEnter={e => { e.currentTarget.style.color = C.text; e.currentTarget.style.borderColor = C.dim; }}
-                          onMouseLeave={e => { e.currentTarget.style.color = C.sub; e.currentTarget.style.borderColor = C.border; }}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          aria-label={`Delete ${s.name || "this learner"}'s record`}
-                          onClick={() => setPendingDelete(s)}
-                          className="text-[10px] px-1.5 py-0.5 rounded-sm cursor-pointer border transition-colors"
-                          style={{ background: "transparent", color: C.danger, borderColor: C.danger + "55" }}
-                          onMouseEnter={e => { e.currentTarget.style.background = C.danger; e.currentTarget.style.color = "#fff"; }}
-                          onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = C.danger; }}
-                        >
-                          Delete
-                        </button>
-                      </span>
-                    </div>
+                    {s.period ? (
+                      <Pill
+                        text={s.period}
+                        tone={s.period === "Baseline" ? "navy" : s.period === "Midline" ? "warn" : "good"}
+                      />
+                    ) : null}
                   </td>
                 </tr>
               );
@@ -2239,36 +2166,6 @@ function MyRecords({
         </div>
       )}
 
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        title={`Delete ${pendingDelete?.name || "this learner"}'s record?`}
-        confirmLabel="Delete record"
-        cancelLabel="Keep record"
-        palette={{
-          surface: C.surface,
-          surface2: C.dangerSoft,
-          border: C.border2,
-          text: C.text,
-          sub: C.sub,
-          danger: C.danger,
-          dangerSoft: C.dangerSoft,
-          font,
-        }}
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={() => {
-          if (pendingDelete) removeRecord(pendingDelete.id);
-          setPendingDelete(null);
-        }}
-      >
-        <strong style={{ color: C.text }}>
-          {pendingDelete?.name || "This learner"}
-          {pendingDelete?.gradeLevel ? ` · ${pendingDelete.gradeLevel}` : ""}
-          {pendingDelete?.period ? ` · ${pendingDelete.period}` : ""}
-        </strong>
-        <br />
-        The record leaves {school.name}'s active list and moves to Trash, with its measurements intact. It stays
-        recoverable until the Division Office opens the next school year, when the trash is emptied permanently.
-      </ConfirmDialog>
     </div>
   );
 }
@@ -2812,8 +2709,6 @@ export default function TeacherApp({ resetToken }: { resetToken?: string } = {})
     "overview",
     v => typeof v === "string" && TABS.some(item => item.id === v),
   );
-  const [editing, setEditing] = useState<Student | null>(null);
-
   // The workbook engine (ExcelJS) is a ~900 KB chunk that only an export needs.
   // Warm it once a teacher is signed in — not for every visitor on the sign-in
   // screen — so the first Form 1/2 export builds straight away.
@@ -2834,7 +2729,6 @@ export default function TeacherApp({ resetToken }: { resetToken?: string } = {})
   const activeSchoolId = store.activeSchoolId;
   const tabSchool = useRef<string | null>(null);
   useEffect(() => {
-    setEditing(null);
     if (!activeSchoolId) return;
     if (tabSchool.current === null) {
       tabSchool.current = activeSchoolId;
@@ -2915,10 +2809,7 @@ export default function TeacherApp({ resetToken }: { resetToken?: string } = {})
                 return (
                   <button
                     key={item.id}
-                    onClick={() => {
-                      setTab(item.id);
-                      if (item.id !== "entry") setEditing(null);
-                    }}
+                    onClick={() => setTab(item.id)}
                     style={{
                       display: "flex",
                       alignItems: "center",
@@ -2975,22 +2866,9 @@ export default function TeacherApp({ resetToken }: { resetToken?: string } = {})
         <main className="mx-auto px-5 py-6" style={{ maxWidth: tab === "summary" ? 1680 : tab === "records" ? 1680 : 1080 }}>
           {tab === "overview" && <Overview profile={profile} school={school} go={setTab} />}
           {tab === "profile" && <ProfileScreen profile={profile} school={school} />}
-          {tab === "entry" && (
-            <DataEntry
-              school={school}
-              editing={editing}
-              clearEditing={() => setEditing(null)}
-              goRecords={() => setTab("records")}
-            />
-          )}
-          {tab === "records" && (
-            <MyRecords
-              school={school}
-              onEdit={s => { setEditing(s); setTab("entry"); }}
-              goEntry={() => { setEditing(null); setTab("entry"); }}
-            />
-          )}
-          {tab === "summary" && <SummaryTable school={school} onEntry={() => { setEditing(null); setTab("entry"); }} />}
+          {tab === "entry" && <DataEntry school={school} goRecords={() => setTab("records")} />}
+          {tab === "records" && <MyRecords school={school} goEntry={() => setTab("entry")} />}
+          {tab === "summary" && <SummaryTable school={school} onEntry={() => setTab("entry")} />}
           {tab === "feedback" && <FeedbackScreen profile={profile} school={school} />}
           {tab === "trash" && <TrashScreen school={school} />}
 

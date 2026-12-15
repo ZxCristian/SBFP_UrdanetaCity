@@ -156,7 +156,14 @@ export default defineConfig(({ command, isPreview }) => ({
     port: 8081,
     strictPort: true,
   },
-  resolve: { tsconfigPaths: true },
+  resolve: {
+    tsconfigPaths: true,
+    // The Form 1A picture import runs ONNX Runtime on WASM only. The default
+    // `onnxruntime-web` entry bundles the 30 MB JSEP build; `/wasm` uses the
+    // 15 MB WASM build. Keep the match exact so the `?url` subpath imports of
+    // the WASM files are not rewritten.
+    alias: [{ find: /^onnxruntime-web$/, replacement: "onnxruntime-web/wasm" }],
+  },
   plugins: [
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.

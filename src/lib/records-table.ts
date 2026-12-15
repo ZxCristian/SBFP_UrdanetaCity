@@ -65,7 +65,7 @@ export const LEARNER_TABLE_COLUMNS: readonly LearnerColumn[] = [
   col(null, "HFA", 6.4, "Nutritional Status (NS): height for age", "Ht for age"),
   COL.classification, COL.pregnant, COL.youngChildren, COL.dewormed,
   COL.milkConsent, COL.fourPs, COL.sbfpPrevious,
-  col(null, "Period", 7.2, "Period / Actions", "Actions"),
+  col(null, "Period", 7.2),
 ];
 
 /** Widths as a share of the table, in printed order. */

@@ -1,0 +1,1000 @@
+/**
+ * The Admin Data Entry picture import for a filled Form 1A.
+ *
+ * The Division Office chooses a photo or screenshot, turns it upright and
+ * presses Read the form. The OCR runs in this browser, then every row it read
+ * is shown as an editable draft with its problems marked. Nothing is saved
+ * until the Division Office checks the rows and presses Import — the same
+ * bulk path the Excel import uses.
+ */
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from "react";
+import type { TC } from "@/sbfp-app";
+import {
+  PERIODS,
+  getGrades,
+  type GradeLevel,
+  type Period,
+  type School,
+  type Student,
+  type YesNo,
+} from "@/lib/sbfp-domain";
+import { learnerImportKey } from "@/lib/sbfp-import";
+import {
+  blankForm1ARow,
+  parseForm1AFromOcr,
+  prepareForm1ACanvas,
+  recognizeForm1A,
+  rowDerived,
+  rowProblems,
+  rowToStudent,
+  type Form1ARow,
+} from "@/lib/form1a-ocr";
+
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+
+/** The six yes/no columns, in printed order. */
+const YES_NO_FIELDS: { key: keyof Form1ARow; label: string }[] = [
+  { key: "pregnant", label: "Pregnant" },
+  { key: "hasYoungChildren", label: "0–1 yr children" },
+  { key: "dewormed", label: "Dewormed" },
+  { key: "parentConsentMilk", label: "Milk consent" },
+  { key: "fourPs", label: "4Ps" },
+  { key: "sbfpPreviousYears", label: "SBFP previous years" },
+];
+
+export interface ImportFormImageDialogProps {
+  t: TC;
+  school: School;
+  sy: string;
+  /** Existing records for this school, all periods; used for duplicate checks. */
+  existing: Student[];
+  initialPeriod: Period | null;
+  onClose: () => void;
+  onImported: (
+    rows: Student[],
+    period: Period,
+    summary: { invalid: number; duplicates: number; fileName: string },
+  ) => Promise<void> | void;
+}
+
+export function ImportFormImageDialog({
+  t,
+  school,
+  sy,
+  existing,
+  initialPeriod,
+  onClose,
+  onImported,
+}: ImportFormImageDialogProps) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const objectUrlRef = useRef<string>("");
+  const runToken = useRef(0);
+  const importingRef = useRef(false);
+
+  const [period, setPeriod] = useState<Period | null>(initialPeriod);
+  const [fileName, setFileName] = useState("");
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [turns, setTurns] = useState(0);
+  const [hasRead, setHasRead] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [error, setError] = useState("");
+  const [rows, setRows] = useState<Form1ARow[]>([]);
+  const [rawText, setRawText] = useState("");
+  const [detectedPeriod, setDetectedPeriod] = useState<Period | "">("");
+
+  const busy = reading || importing;
+
+  // Mount: lock the page, focus the dialog, and restore the opener on close.
+  useEffect(() => {
+    openerRef.current = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      openerRef.current?.focus?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (!busy) onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = cardRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), summary, [href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable || focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, busy]);
+
+  const grades = useMemo(() => getGrades(school), [school]);
+
+  const previewFor = (image: HTMLImageElement, quarterTurns: number) => {
+    const canvas = prepareForm1ACanvas(image, quarterTurns);
+    setPreviewUrl(canvas.toDataURL("image/jpeg", 0.72));
+  };
+
+  const readPicture = async (forTurns: number) => {
+    const image = imageRef.current;
+    if (!image || busy) return;
+    const token = ++runToken.current;
+    setReading(true);
+    setError("");
+    try {
+      const canvas = prepareForm1ACanvas(image, forTurns);
+      const lines = await recognizeForm1A(canvas);
+      if (token !== runToken.current) return;
+      const extraction = parseForm1AFromOcr(lines, school);
+      setRawText(extraction.rawText);
+      setDetectedPeriod(extraction.detectedPeriod);
+      if (extraction.detectedPeriod) setPeriod(extraction.detectedPeriod);
+      const stamp = Date.now();
+      setRows(extraction.rows.map((row, index) => ({ ...row, key: `ocr-${stamp}-${index}` })));
+      setHasRead(true);
+      if (extraction.rows.length === 0) {
+        setError(
+          "No learner rows were found in this picture. Check that the form reads left to right, rotate it if needed, or add a learner row by hand below.",
+        );
+      }
+    } catch (err) {
+      if (token !== runToken.current) return;
+      console.error("[form1a-ocr] picture read failed", err);
+      setError("The picture could not be read in this browser. Reload the page and try again.");
+    } finally {
+      if (token === runToken.current) setReading(false);
+    }
+  };
+
+  const pickFile = (file: File | undefined) => {
+    if (!file || busy) return;
+    setError("");
+    setHasRead(false);
+    setRows([]);
+    setRawText("");
+    setDetectedPeriod("");
+    runToken.current += 1;
+    const looksLikeImage =
+      /^image\/(?:png|jpeg|jpg|webp|bmp)$/i.test(file.type) || /\.(?:png|jpe?g|webp|bmp)$/i.test(file.name);
+    if (!looksLikeImage) {
+      setError("Choose a picture of the form: JPG, PNG, WebP or BMP.");
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError("That picture is over 15 MB. Use a smaller photo, or crop it to the table and try again.");
+      return;
+    }
+    if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+    const url = URL.createObjectURL(file);
+    objectUrlRef.current = url;
+    const image = new Image();
+    image.onload = () => {
+      if (objectUrlRef.current !== url) return;
+      imageRef.current = image;
+      setFileName(file.name);
+      setTurns(0);
+      previewFor(image, 0);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      objectUrlRef.current = "";
+      setError("That picture could not be opened. Save it as a JPG or PNG and choose it again.");
+    };
+    image.src = url;
+  };
+
+  const rotate = (delta: number) => {
+    const image = imageRef.current;
+    if (!image || busy) return;
+    const next = (((turns + delta) % 4) + 4) % 4;
+    setTurns(next);
+    previewFor(image, next);
+    // Once the form has been read, turning it upright should read it again.
+    if (hasRead) void readPicture(next);
+  };
+
+  const patchRow = (key: string, patch: Partial<Form1ARow>) => {
+    setError("");
+    setRows((previous) => previous.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  };
+
+  const removeRow = (key: string) =>
+    setRows((previous) => previous.filter((row) => row.key !== key));
+
+  const addRow = () => {
+    setError("");
+    setRows((previous) => [
+      ...previous,
+      blankForm1ARow(`manual-${Date.now()}-${previous.length}`),
+    ]);
+    setHasRead(true);
+  };
+
+  const analysis = useMemo(() => {
+    const seen = new Set(
+      period ? existing.filter((student) => student.period === period).map(learnerImportKey) : [],
+    );
+    const items = rows.map((row) => {
+      const problems = rowProblems(row, grades, period);
+      let duplicate = false;
+      if (problems.length === 0) {
+        const key = learnerImportKey(row);
+        if (seen.has(key)) duplicate = true;
+        else seen.add(key);
+      }
+      return { row, problems, duplicate };
+    });
+    return {
+      items,
+      ready: items.filter((item) => item.problems.length === 0 && !item.duplicate).map((item) => item.row),
+      invalid: items.filter((item) => item.problems.length > 0).length,
+      duplicates: items.filter((item) => item.duplicate).length,
+    };
+  }, [rows, period, existing, grades]);
+
+  const canImport = Boolean(period) && analysis.ready.length > 0 && !busy;
+
+  const doImport = async () => {
+    if (!period) {
+      setError("Choose the measurement period for this import.");
+      return;
+    }
+    if (analysis.ready.length === 0 || importingRef.current) return;
+    const stamp = Date.now();
+    const records = analysis.ready.map((row, index) =>
+      rowToStudent(row, school.id, sy, period, `img-${stamp}-${index}`),
+    );
+    setError("");
+    importingRef.current = true;
+    setImporting(true);
+    try {
+      await onImported(records, period, {
+        invalid: analysis.invalid,
+        duplicates: analysis.duplicates,
+        fileName: fileName || "Form 1A picture",
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "The learner records could not be imported. Try again.",
+      );
+    } finally {
+      importingRef.current = false;
+      setImporting(false);
+    }
+  };
+
+  const buttonStyle = (primary = false): CSSProperties => ({
+    fontFamily: "'Outfit',sans-serif",
+    fontSize: 13,
+    fontWeight: primary ? 700 : 500,
+    padding: "9px 16px",
+    borderRadius: 4,
+    cursor: "pointer",
+    border: `1px solid ${primary ? t.accent : t.border}`,
+    background: primary ? t.accent : t.surface,
+    color: primary ? t.accentText : t.text,
+  });
+
+  const inputStyle: CSSProperties = {
+    width: "100%",
+    fontFamily: "'Outfit',sans-serif",
+    fontSize: 12,
+    padding: "6px 7px",
+    borderRadius: 4,
+    background: t.surface,
+    color: t.text,
+    border: `1px solid ${t.border}`,
+    outline: "none",
+    minWidth: 0,
+  };
+  const selectStyle: CSSProperties = { ...inputStyle, cursor: "pointer" };
+
+  const field = (label: string, node: ReactNode, spanClass = "", key?: string) => (
+    <label key={key} className={`block min-w-0 ${spanClass}`}>
+      <span className="block text-[8px] tracking-widest uppercase mb-1" style={{ color: t.dim }}>
+        {label}
+      </span>
+      {node}
+    </label>
+  );
+
+  const yesNoOptions = (
+    <>
+      <option value="">—</option>
+      <option value="Yes">Yes</option>
+      <option value="No">No</option>
+    </>
+  );
+
+  const periodNote = detectedPeriod
+    ? `Detected “${detectedPeriod}” in the form title — change it if this picture is for another period.`
+    : "The picture does not name a period. Pick the one it belongs to.";
+
+  const importLabel = importing
+    ? `Importing ${analysis.ready.length} record${analysis.ready.length === 1 ? "" : "s"}…`
+    : !period
+      ? "Choose a period"
+      : analysis.ready.length === 0
+        ? "Nothing ready to import"
+        : `Import ${analysis.ready.length} record${analysis.ready.length === 1 ? "" : "s"}`;
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 70,
+        display: "grid",
+        placeItems: "center",
+        padding: 16,
+        background: "rgba(4, 8, 6, 0.68)",
+        backdropFilter: "blur(3px)",
+      }}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
+      <div
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        style={{
+          width: "100%",
+          maxWidth: 1020,
+          maxHeight: "min(94dvh, 940px)",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+          background: t.surface,
+          border: `1px solid ${t.border}`,
+          borderRadius: 12,
+          boxShadow: "0 28px 80px rgba(0,0,0,0.5)",
+          fontFamily: "'Outfit',sans-serif",
+          color: t.text,
+        }}
+      >
+        <header
+          className="flex items-start gap-3 px-5 py-4"
+          style={{ borderBottom: `1px solid ${t.border}`, flexShrink: 0 }}
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              width: 34,
+              height: 34,
+              flex: "none",
+              display: "grid",
+              placeItems: "center",
+              borderRadius: 7,
+              background: t.accentBg,
+              color: t.accent,
+              fontSize: 17,
+              fontWeight: 700,
+            }}
+          >
+            ▣
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[9px] tracking-widest uppercase" style={{ color: t.accent }}>
+              Admin · Data Entry
+            </div>
+            <h2 id={titleId} className="text-base font-semibold mt-0.5" style={{ color: t.text }}>
+              Import learners from a Form 1A picture
+            </h2>
+            <p id={descriptionId} className="text-[11px] mt-1" style={{ color: t.dim }}>
+              {school.name} · SY {sy} · read on this device, not uploaded
+            </p>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            aria-label="Close picture import"
+            onClick={onClose}
+            disabled={busy}
+            className="text-sm px-2 py-1 rounded-sm"
+            style={{
+              color: t.dim,
+              background: "transparent",
+              border: "none",
+              cursor: busy ? "wait" : "pointer",
+              opacity: busy ? 0.6 : 1,
+            }}
+          >
+            ✕
+          </button>
+        </header>
+
+        <div className="overflow-y-auto p-5 flex flex-col gap-4" style={{ flex: "1 1 auto", minHeight: 0 }}>
+          <div
+            className="text-[11px]"
+            style={{
+              color: t.sub,
+              background: t.surface2,
+              border: `1px solid ${t.border}`,
+              borderLeft: `3px solid ${t.accent}`,
+              borderRadius: 5,
+              padding: "10px 12px",
+              lineHeight: 1.6,
+            }}
+          >
+            <strong style={{ color: t.text }}>Use a clear photo or screenshot of a filled Form 1A.</strong>{" "}
+            If the text is sideways, turn the picture until it reads left to right, then press{" "}
+            <strong style={{ color: t.text }}>Read the form</strong>. The text is read on this device.
+            Every row is a draft you can change or remove, and the reader can miss a row — check the
+            rows against the picture before you import.
+          </div>
+
+          <div
+            onDragOver={(event) => {
+              event.preventDefault();
+              if (!busy) setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(event: DragEvent<HTMLDivElement>) => {
+              event.preventDefault();
+              setDragOver(false);
+              if (!busy) pickFile(event.dataTransfer.files[0]);
+            }}
+            style={{
+              border: `1px dashed ${dragOver ? t.accent : t.border}`,
+              background: dragOver ? t.accentBg : t.surface2,
+              borderRadius: 7,
+              padding: "14px 16px",
+              textAlign: "center",
+            }}
+          >
+            <input
+              ref={fileRef}
+              type="file"
+              tabIndex={-1}
+              accept="image/png,image/jpeg,image/webp,image/bmp"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                pickFile(file);
+              }}
+            />
+            {previewUrl ? (
+              <div className="flex flex-col items-center gap-3">
+                <img
+                  src={previewUrl}
+                  alt={`Preview of ${fileName || "the chosen Form 1A picture"}`}
+                  style={{
+                    display: "block",
+                    maxWidth: "100%",
+                    maxHeight: 250,
+                    width: "auto",
+                    height: "auto",
+                    borderRadius: 5,
+                    border: `1px solid ${t.border}`,
+                  }}
+                />
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <span className="text-[11px]" style={{ color: t.sub }}>
+                    {fileName}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => rotate(-1)}
+                    style={{ ...buttonStyle(), padding: "6px 11px", fontSize: 12, opacity: busy ? 0.6 : 1 }}
+                    aria-label="Rotate the picture a quarter turn left"
+                  >
+                    ↺ Rotate left
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => rotate(1)}
+                    style={{ ...buttonStyle(), padding: "6px 11px", fontSize: 12, opacity: busy ? 0.6 : 1 }}
+                    aria-label="Rotate the picture a quarter turn right"
+                  >
+                    ↻ Rotate right
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => fileRef.current?.click()}
+                    style={{ ...buttonStyle(), padding: "6px 11px", fontSize: 12, opacity: busy ? 0.6 : 1 }}
+                  >
+                    Choose another picture
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void readPicture(turns)}
+                    style={{
+                      ...buttonStyle(true),
+                      padding: "6px 12px",
+                      fontSize: 12,
+                      opacity: busy ? 0.7 : 1,
+                      cursor: busy ? "wait" : "pointer",
+                    }}
+                  >
+                    {reading ? "Reading the form…" : hasRead ? "Read the form again" : "Read the form"}
+                  </button>
+                </div>
+                <p className="text-[10px]" style={{ color: t.dim }}>
+                  {reading
+                    ? "Reading the form… the first read can take 10–30 seconds. Keep this tab open."
+                    : `Turn ${(turns % 4) + 1} of 4 quarter turns clockwise — the title should read left to right.`}
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="text-lg" aria-hidden="true" style={{ color: t.accent }}>
+                  ▣
+                </div>
+                <div className="text-sm font-semibold mt-1" style={{ color: t.text }}>
+                  Drop the Form 1A picture here
+                </div>
+                <p className="text-[10px] mt-1" style={{ color: t.dim }}>
+                  JPG, PNG, WebP or BMP · up to 15 MB · the form text stays on this device
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => fileRef.current?.click()}
+                  className="mt-3 px-4 py-2 text-xs font-semibold rounded-sm"
+                  style={{
+                    cursor: busy ? "wait" : "pointer",
+                    background: t.surface,
+                    color: t.accent,
+                    border: `1px solid ${t.accent}66`,
+                    fontFamily: "'Outfit',sans-serif",
+                  }}
+                >
+                  Choose picture
+                </button>
+              </>
+            )}
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="text-xs"
+              style={{
+                color: t.danger,
+                background: `${t.danger}12`,
+                border: `1px solid ${t.danger}45`,
+                borderRadius: 5,
+                padding: "9px 11px",
+                lineHeight: 1.55,
+              }}
+            >
+              {error}
+            </div>
+          )}
+
+          {hasRead && (
+            <>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { label: "Ready", value: analysis.ready.length, color: t.accent },
+                  {
+                    label: "Need attention",
+                    value: analysis.invalid,
+                    color: analysis.invalid ? t.warning : t.dim,
+                  },
+                  {
+                    label: "Skipped duplicates",
+                    value: analysis.duplicates,
+                    color: analysis.duplicates ? t.blue : t.dim,
+                  },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    style={{
+                      border: `1px solid ${t.border}`,
+                      background: t.surface2,
+                      borderRadius: 5,
+                      padding: "8px 10px",
+                    }}
+                  >
+                    <div
+                      className="text-lg font-semibold leading-none"
+                      style={{ color: stat.color, fontFamily: "'JetBrains Mono',monospace" }}
+                    >
+                      {stat.value}
+                    </div>
+                    <div className="text-[9px] tracking-widest uppercase mt-1" style={{ color: t.dim }}>
+                      {stat.label}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div style={{ minWidth: 0 }}>
+                  <div className="text-[9px] tracking-widest uppercase" style={{ color: t.dim }}>
+                    Measurement period for this import
+                  </div>
+                  <p className="text-[10px] mt-1" style={{ color: t.dim, lineHeight: 1.5 }}>
+                    {periodNote} It does not change the Data Entry period.
+                  </p>
+                </div>
+                <div className="flex gap-1.5 flex-wrap">
+                  {PERIODS.map((candidate) => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      onClick={() => {
+                        setPeriod(candidate);
+                        setError("");
+                      }}
+                      className="px-3 py-1.5 text-xs rounded-sm cursor-pointer border transition-colors"
+                      style={
+                        period === candidate
+                          ? {
+                              background: t.period[candidate] + "20",
+                              color: t.period[candidate],
+                              borderColor: t.period[candidate] + "55",
+                            }
+                          : { background: t.surface, color: t.dim, borderColor: t.border }
+                      }
+                    >
+                      {candidate}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="text-[9px] tracking-widest uppercase" style={{ color: t.dim }}>
+                  Check the learner rows ({rows.length})
+                </div>
+                <button
+                  type="button"
+                  onClick={addRow}
+                  disabled={busy}
+                  style={{ ...buttonStyle(), padding: "6px 11px", fontSize: 12 }}
+                >
+                  + Add a learner row
+                </button>
+              </div>
+
+              {rows.length === 0 ? (
+                <div
+                  className="text-xs text-center"
+                  style={{
+                    border: `1px dashed ${t.border}`,
+                    borderRadius: 5,
+                    padding: "18px 12px",
+                    color: t.sub,
+                    lineHeight: 1.6,
+                  }}
+                >
+                  No learner rows are in the list yet. Read the picture again, or add a learner row by
+                  hand from the picture.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {analysis.items.map(({ row, problems, duplicate }, index) => {
+                    const derived = rowDerived(row);
+                    const borderColor =
+                      problems.length > 0
+                        ? t.warning + "66"
+                        : duplicate
+                          ? t.blue + "55"
+                          : t.border;
+                    return (
+                      <div
+                        key={row.key}
+                        style={{
+                          border: `1px solid ${borderColor}`,
+                          background: t.surface2,
+                          borderRadius: 6,
+                          overflow: "hidden",
+                        }}
+                      >
+                        <div
+                          className="flex items-center gap-2 flex-wrap px-3 py-2"
+                          style={{ borderBottom: `1px solid ${t.border}` }}
+                        >
+                          <span className="text-[10px] font-semibold" style={{ color: t.text }}>
+                            Row {index + 1}
+                          </span>
+                          {problems.length === 0 && !duplicate && (
+                            <span className="text-[10px] font-semibold" style={{ color: t.accent }}>
+                              ✓ Ready
+                            </span>
+                          )}
+                          {problems.length > 0 && (
+                            <span className="text-[10px] font-semibold" style={{ color: t.warning }}>
+                              Needs attention
+                            </span>
+                          )}
+                          {duplicate && (
+                            <span className="text-[10px] font-semibold" style={{ color: t.blue }}>
+                              Already on file for {period} — will be skipped
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeRow(row.key)}
+                            aria-label={`Remove row ${index + 1}`}
+                            className="ml-auto text-[10px] cursor-pointer px-2 py-1 rounded-sm border"
+                            style={{
+                              background: "transparent",
+                              color: t.danger,
+                              borderColor: t.danger + "45",
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 px-3 py-3">
+                          {field(
+                            "Full name",
+                            <input
+                              value={row.name}
+                              onChange={(event) => patchRow(row.key, { name: event.target.value })}
+                              placeholder="Last, First Middle"
+                              style={inputStyle}
+                              aria-label={`Row ${index + 1} full name`}
+                            />,
+                            "col-span-2",
+                          )}
+                          {field(
+                            "Sex",
+                            <select
+                              value={row.sex}
+                              onChange={(event) =>
+                                patchRow(row.key, { sex: event.target.value as Form1ARow["sex"] })
+                              }
+                              style={selectStyle}
+                              aria-label={`Row ${index + 1} sex`}
+                            >
+                              <option value="">—</option>
+                              <option value="M">Male</option>
+                              <option value="F">Female</option>
+                            </select>,
+                          )}
+                          {field(
+                            "Grade level",
+                            <select
+                              value={row.gradeLevel}
+                              onChange={(event) =>
+                                patchRow(row.key, {
+                                  gradeLevel: event.target.value as GradeLevel | "",
+                                })
+                              }
+                              style={selectStyle}
+                              aria-label={`Row ${index + 1} grade level`}
+                            >
+                              <option value="">—</option>
+                              {grades.map((grade) => (
+                                <option key={grade} value={grade}>
+                                  {grade}
+                                </option>
+                              ))}
+                            </select>,
+                          )}
+                          {field(
+                            "Section",
+                            <input
+                              value={row.section}
+                              onChange={(event) => patchRow(row.key, { section: event.target.value })}
+                              placeholder="e.g. Rose"
+                              style={inputStyle}
+                              aria-label={`Row ${index + 1} section`}
+                            />,
+                          )}
+                          {field(
+                            "Date of birth",
+                            <input
+                              type="date"
+                              value={row.dateOfBirth}
+                              onChange={(event) =>
+                                patchRow(row.key, { dateOfBirth: event.target.value })
+                              }
+                              style={inputStyle}
+                              aria-label={`Row ${index + 1} date of birth`}
+                            />,
+                          )}
+                          {field(
+                            "Date of weighing",
+                            <input
+                              type="date"
+                              value={row.dateOfWeighing}
+                              onChange={(event) =>
+                                patchRow(row.key, { dateOfWeighing: event.target.value })
+                              }
+                              style={inputStyle}
+                              aria-label={`Row ${index + 1} date of weighing`}
+                            />,
+                          )}
+                          {field(
+                            "Weight (kg)",
+                            <input
+                              inputMode="decimal"
+                              value={row.weight}
+                              onChange={(event) => patchRow(row.key, { weight: event.target.value })}
+                              placeholder="kg"
+                              style={inputStyle}
+                              aria-label={`Row ${index + 1} weight`}
+                            />,
+                          )}
+                          {field(
+                            "Height (cm)",
+                            <input
+                              inputMode="decimal"
+                              value={row.height}
+                              onChange={(event) => patchRow(row.key, { height: event.target.value })}
+                              placeholder="cm"
+                              style={inputStyle}
+                              aria-label={`Row ${index + 1} height`}
+                            />,
+                          )}
+                          {YES_NO_FIELDS.map(({ key, label }) =>
+                            field(
+                              label,
+                              <select
+                                value={row[key]}
+                                onChange={(event) =>
+                                  patchRow(row.key, { [key]: event.target.value as YesNo })
+                                }
+                                style={selectStyle}
+                                aria-label={`Row ${index + 1} ${label.toLowerCase()}`}
+                              >
+                                {yesNoOptions}
+                              </select>,
+                              "",
+                              key,
+                            ),
+                          )}
+                        </div>
+
+                        <div
+                          className="px-3 pb-2.5 text-[10px]"
+                          style={{ color: t.dim, lineHeight: 1.55 }}
+                        >
+                          Worked out: BMI {derived.bmi || "—"} · BMI status {derived.bmiStatus || "—"} ·
+                          HFA status {derived.hfaStatus || "—"} · Classification{" "}
+                          {derived.classification || "—"}
+                          {derived.ageYears
+                            ? ` · Age ${derived.ageYears} yrs ${derived.ageMonths || "0"} mos`
+                            : ""}
+                        </div>
+
+                        {problems.length > 0 && (
+                          <div
+                            className="px-3 pb-2.5 text-[10px]"
+                            style={{ color: t.warning, lineHeight: 1.55 }}
+                          >
+                            {problems.join(" ")}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {analysis.duplicates > 0 && (
+                <div
+                  className="text-[11px]"
+                  style={{
+                    color: t.sub,
+                    background: `${t.blue}0d`,
+                    border: `1px solid ${t.blue}35`,
+                    borderRadius: 5,
+                    padding: "8px 10px",
+                    lineHeight: 1.55,
+                  }}
+                >
+                  {analysis.duplicates} row{analysis.duplicates === 1 ? "" : "s"} duplicate a learner
+                  already on file for {period ?? "the chosen period"} in this school, or another row
+                  above. {analysis.duplicates === 1 ? "It" : "They"} will not be added again.
+                </div>
+              )}
+
+              <details
+                style={{
+                  border: `1px solid ${t.border}`,
+                  borderRadius: 5,
+                  background: t.surface2,
+                }}
+              >
+                <summary className="px-3 py-2 text-[10px] cursor-pointer" style={{ color: t.sub }}>
+                  Text read from the picture — check for rows the reader missed
+                </summary>
+                <pre
+                  className="px-3 pb-3 text-[10px] whitespace-pre-wrap"
+                  style={{
+                    color: t.sub,
+                    fontFamily: "'JetBrains Mono',monospace",
+                    maxHeight: 190,
+                    overflowY: "auto",
+                    lineHeight: 1.5,
+                  }}
+                >
+                  {rawText || "No text was read."}
+                </pre>
+              </details>
+            </>
+          )}
+        </div>
+
+        <footer
+          className="flex items-center justify-between gap-3 flex-wrap px-5 py-3.5"
+          style={{ borderTop: `1px solid ${t.border}`, flexShrink: 0, background: t.surface }}
+        >
+          <div className="text-[10px]" style={{ color: t.dim, lineHeight: 1.45 }}>
+            {hasRead && period
+              ? `${analysis.ready.length} ready · ${analysis.invalid} need attention · ${analysis.duplicates} duplicate${analysis.duplicates === 1 ? "" : "s"}`
+              : "Nothing is saved until you check the rows and press Import."}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={importing}
+              style={{
+                ...buttonStyle(),
+                opacity: importing ? 0.6 : 1,
+                cursor: importing ? "wait" : "pointer",
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!canImport}
+              onClick={doImport}
+              style={{
+                ...buttonStyle(true),
+                background: canImport ? t.accent : t.surface2,
+                color: canImport ? t.accentText : t.faint,
+                borderColor: canImport ? t.accent : t.border,
+                cursor: canImport ? "pointer" : "not-allowed",
+              }}
+            >
+              {importLabel}
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+}

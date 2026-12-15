@@ -124,8 +124,7 @@ html {
 }
 
 /*
- * Table row actions — All Schools (Open / Edit / Delete) and Student Records
- * (Edit / Delete).
+ * Table row actions — All Schools (Open / Edit / Delete).
  *
  * On a device with a real pointer they stay out of sight until the row is
  * hovered, so the table reads as data instead of a wall of buttons. Keyboard
