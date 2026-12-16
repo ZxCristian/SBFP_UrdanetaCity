@@ -29,12 +29,22 @@ import {
 import { parseImportDate } from "./sbfp-import.ts";
 import { learnerProblem } from "./sbfp-validation.ts";
 
+/** One cell or word the OCR engine found, with its place on the picture. */
+export interface OcrTextCell {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+}
+
 /** One text line the OCR engine found, with its place on the picture. */
 export interface OcrTextLine {
   text: string;
   x: number;
   y: number;
   width: number;
+  /** The separate cells on this line, left to right, when the engine kept them. */
+  cells?: OcrTextCell[];
 }
 
 /** One learner row read from the picture, ready for the review form. */
@@ -77,7 +87,7 @@ function ocrDigits(text: string): string {
 }
 
 const DATE_RE =
-  /([0-9OoQIlSsBcC]{1,4})\s*[\/|.\-]\s*([0-9OoQIlSsBcC](?:\s?[0-9OoQIlSsBcC])?)\s*[\/|.\-]\s*([0-9OoQIlSsBcC](?:\s?[0-9OoQIlSsBcC]){1,3})(?![0-9A-Za-z])/g;
+  /([0-9OoQIlSsBcC]{1,4})\s*[/|.-]\s*([0-9OoQIlSsBcC](?:\s?[0-9OoQIlSsBcC])?)\s*[/|.-]\s*([0-9OoQIlSsBcC](?:\s?[0-9OoQIlSsBcC]){1,3})(?![0-9A-Za-z])/g;
 
 interface DateHit {
   start: number;
@@ -103,27 +113,31 @@ function findDates(text: string): DateHit[] {
 
 function detectPeriod(text: string): Period | "" {
   if (/all\s+periods/i.test(text)) return "";
-  const match = text.match(/\b(baseline|midline|endline)\b/i);
+  const match = text.match(/\b(base\s*line|mid\s*line|end\s*line|baseline|midline|endline)\b/i);
   if (!match) return "";
-  const value = match[1]!.toLowerCase();
-  return (value.charAt(0).toUpperCase() + value.slice(1)) as Period;
+  const word = match[1]!.toLowerCase().replace(/\s+/g, "");
+  if (word.startsWith("base")) return "Baseline";
+  if (word.startsWith("mid")) return "Midline";
+  return "Endline";
 }
 
 /** Tidy the name OCR read: no row number, no seam letters, one clear comma. */
 function cleanName(raw: string): string {
   let text = raw.replace(/\|/g, " ");
   // The row number (sometimes glued to the first name letter, e.g. "17RAv05").
-  text = text.replace(/^\s*\d{1,2}\s*[).:\-]?\s*/, "");
+  text = text.replace(/^\s*\d{1,2}\s*[).:-]?\s*/, "");
+  // A row number OCR read as a symbol ("Θ" for 9) stays in front of the name.
+  text = text.replace(/^\s*[©®Θθ°•·]+\s*/, "");
   text = text
     .split(/\s+/)
-    .filter((token) => token && token !== "b" && !/^[|.,;:_\-]+$/.test(token))
+    .filter((token) => token && token !== "b" && !/^[|.,;:_-]+$/.test(token))
     .join(" ");
   // "REYES,LOVE" or "CAGCO.ATHENA" → "REYES, LOVE" or "CAGCO, ATHENA".
   text = text.replace(/([A-Za-z])[.,](?=[A-Za-z])/g, "$1, ");
   return text
     .replace(/\s*,\s*/g, ", ")
     .replace(/\s+/g, " ")
-    .replace(/^[\s,.;:\-]+|[\s,.;:\-]+$/g, "")
+    .replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, "")
     .toUpperCase()
     .slice(0, 120);
 }
@@ -137,11 +151,21 @@ function parseGradeAndSection(
   allowed: GradeLevel[],
 ): { gradeLevel: GradeLevel | ""; section: string } {
   const text = raw.replace(/\|/g, " ").replace(/\s+/g, " ").trim();
-  const match = text.match(GRADE_RE);
+  if (!text) return { gradeLevel: "", section: "" };
+
+  // The new Form 1A prints just the grade number ("1", "2", …) or "KINDER"
+  // in the Grade/Section column. Accept a bare grade at the start there too.
+  const named = text.match(GRADE_RE);
+  const bare = named
+    ? null
+    : text.match(
+        /^(?:[.,;:-]+\s*)*(?:(?:sped|5ped|spfd)\s*)?([0-9lI]{1,2}|k(?:\s*[i1l]?\s*n\s*d\s*[e3]?\s*r[a-z0-9]*)?)(?=$|[\s,.;:|-])/i,
+      );
+  const match = named ?? bare;
   if (!match) return { gradeLevel: "", section: "" };
   const matched = match[0];
-  const sped = /^(?:sped|5ped|spfd)/i.test(matched.trim());
-  const kinder = /\bk\s*[i1l]?\s*n\s*d/i.test(matched);
+  const sped = /^(?:sped|5ped|spfd)\b/i.test(matched.trim());
+  const kinder = /\bk\s*[i1l]?\s*n\s*d/i.test(matched) || /^\s*k\s*$/i.test(matched);
 
   let grade: GradeLevel | "" = "";
   if (kinder) {
@@ -156,11 +180,15 @@ function parseGradeAndSection(
   if (!grade || !allowed.includes(grade)) return { gradeLevel: "", section: "" };
 
   const rest = `${text.slice(0, match.index)} ${text.slice(match.index! + matched.length)}`
-    .replace(/\b(?:sped|section|sec\.?)\b/gi, " ")
+    .replace(/\b(?:sped|5ped|spfd|section|sec\.?)\b/gi, " ")
     .trim();
   const section = rest
     .split(/\s+/)
-    .filter(Boolean)
+    .filter((token) => {
+      if (!/[A-Za-z]/.test(token)) return false;
+      // A lone seam letter from the table rule is not a section name.
+      return !/^[b|]+$/i.test(token);
+    })
     .slice(0, 2)
     .join(" ")
     .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")
@@ -178,19 +206,122 @@ function yesNoValue(token: string): YesNo | null {
   if (/^(?:none|null|na)$/.test(word)) return null;
   if (/^[yt][a-z0-9]{0,2}$/.test(word)) return "Yes";
   if (/^n[a-z0-9]{0,2}$/.test(word)) return "No";
+  // "No" in a narrow cell often loses its first stroke ("h", "he").
+  if (/^h[eao]?$/.test(word)) return "No";
   return null;
 }
 
-/** The first six yes/no answers after the measurements, in printed order. */
+/** The last six yes/no answers on the row, in printed order. */
 function parseAnswers(text: string): YesNo[] {
   const answers: YesNo[] = [];
-  for (const token of text.split(/\s+/)) {
-    const value = yesNoValue(token);
-    if (!value) continue;
-    answers.push(value);
-    if (answers.length === 6) break;
+  const tokens = text.split(/\s+/);
+  for (let i = tokens.length - 1; i >= 0 && answers.length < 6; i--) {
+    const value = yesNoValue(tokens[i]!);
+    if (value) answers.push(value);
   }
-  return answers;
+  return answers.reverse();
+}
+
+/** A number cell as OCR may spell it, with stray seam letters removed. */
+function parseNumericCell(text: string): number | null {
+  let cleaned = text.trim().replace(/^[|:;]+|[|:;]+$/g, "");
+  cleaned = cleaned.replace(/[.,]+$/g, "");
+  if (!cleaned) return null;
+  const match = cleaned.match(
+    /^([0-9OoQIlSsBcC|]+(?:[.,][0-9OoQIlSsBcC|]+)?)(.*)$/,
+  );
+  if (!match) return null;
+  const rest = match[2]!.trim();
+  if (rest && !/^(?:[bBdD]|[.,][A-Za-z0-9]{1,2})$/.test(rest)) return null;
+  const token = ocrDigits(match[1]!.replace(/,/g, "."));
+  if (!/^\d+(?:\.\d+)?$/.test(token)) return null;
+  const value = Number(token);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** An age cell such as "5y10", "7.yi0" or "67 months". */
+function isAgeCell(text: string): boolean {
+  return /\d\s*[.,]?\s*[yYvV]/.test(text) || /\bmonths?\b/i.test(text);
+}
+
+function formatNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
+}
+
+/** Height may be printed in metres (1.12) or centimetres (112). */
+function heightInCm(value: number): number | null {
+  if (value >= 0.5 && value <= 2.5) return Math.round(value * 100);
+  if (value >= 40 && value <= 220) return Math.round(value);
+  return null;
+}
+
+function isWeight(value: number): boolean {
+  return value >= 5 && value <= 150;
+}
+
+/**
+ * Pick weight and height from the number cells after the weighing date.
+ *
+ * The columns are Age, Weight, Height, BMI. The age is a month count on the
+ * new form ("67") and has a y/m label on the old form ("5y10"). The BMI cell
+ * is optional and is not kept because the app works it out again.
+ */
+function chooseMeasurements(values: number[]): { weight: string; height: string } {
+  let best: { wi: number; hi: number; score: number; height: number } | null = null;
+  for (let hi = 0; hi < values.length; hi++) {
+    const height = heightInCm(values[hi]!);
+    if (height == null) continue;
+    for (let wi = 0; wi < hi; wi++) {
+      const weight = values[wi]!;
+      if (!isWeight(weight)) continue;
+      const between = hi - wi - 1;
+      const before = wi;
+      const after = values.length - 1 - hi;
+      let score = 100 - between * 25;
+      if (before > 1) score -= (before - 1) * 20;
+      if (after > 1) score -= (after - 1) * 15;
+      if (before === 1) {
+        const first = values[0]!;
+        score += Number.isInteger(first) && first >= 24 && first <= 240 ? 12 : -20;
+      }
+      if (after === 1) {
+        const last = values[values.length - 1]!;
+        score += last >= 8 && last <= 40 ? 8 : -10;
+      }
+      // The weight is the plausible number closest before the height.
+      score += wi * 4;
+      if (!best || score > best.score) best = { wi, hi, score, height };
+    }
+  }
+  if (best) {
+    return { weight: formatNumber(values[best.wi]!), height: String(best.height) };
+  }
+
+  // No usable height: keep a weight after a leading month-count age.
+  const start =
+    values.length >= 2 &&
+    Number.isInteger(values[0]) &&
+    values[0]! >= 24 &&
+    values[0]! <= 240 &&
+    isWeight(values[1]!)
+      ? 1
+      : 0;
+  const weight = values.slice(start).find(isWeight);
+  return { weight: weight == null ? "" : formatNumber(weight), height: "" };
+}
+
+/** Numbers in a plain text tail (used when the engine did not keep cells). */
+function numbersInText(text: string): number[] {
+  const values: number[] = [];
+  const withoutAge = text.replace(
+    /\b\d{1,2}\s*[.,]?\s*[yYvV][a-zA-Z0-9/.]{0,5}/g,
+    " ",
+  );
+  for (const token of withoutAge.split(/\s+/)) {
+    const value = parseNumericCell(token);
+    if (value != null) values.push(value);
+  }
+  return values;
 }
 
 /** Lines that are the letterhead, the column heads or the signature block. */
@@ -199,7 +330,7 @@ const NON_ROW =
 
 /** The first status word after the measurements, where the numbers end. */
 const STATUS_WORD =
-  /\b(?:normal|narmal|wasted|severely|soverely|stunted|overweight|obese|primary|secondary)\b/i;
+  /\b(?:normal|narmal|norma[l1]?|norme?l|wasted|wast(?:6d|bd|od)|severely|soverely|stunted|sturtpd|overweight|obese|primary|pr[il1]mary|secondary)\b/i;
 
 function looksLikeLearnerRow(text: string, dates: DateHit[]): boolean {
   if (!text || text.length < 3 || NON_ROW.test(text)) return false;
@@ -208,11 +339,12 @@ function looksLikeLearnerRow(text: string, dates: DateHit[]): boolean {
   return /\b\d{1,3}\s+\d{1,3}\b/.test(text);
 }
 
-function parseRowText(text: string, key: string, school: School): Form1ARow {
+/** Read the name, sex, grade and section from the part before the first date. */
+function parseHeadText(
+  head: string,
+  school: School,
+): { name: string; sex: Sex | ""; gradeLevel: GradeLevel | ""; section: string } {
   const grades = getGrades(school);
-  const dates = findDates(text);
-  const head = text.slice(0, dates[0]?.start ?? text.length);
-
   // "REYES, LOVE M F Grade 1": a middle initial may sit before the sex, so the
   // last single M or F before the grade is the sex column.
   const gradeMatch = head.match(GRADE_RE);
@@ -232,10 +364,63 @@ function parseRowText(text: string, key: string, school: School): Form1ARow {
     gradeRaw = head.slice(gradeStart);
   }
   const { gradeLevel, section } = parseGradeAndSection(gradeRaw, grades);
+  return { name: cleanName(nameRaw), sex, gradeLevel, section };
+}
+
+/** Two dates are birth then weighing. With one, the year says which it is. */
+function assignDates(dates: DateHit[]): { dateOfBirth: string; dateOfWeighing: string } {
+  if (dates.length >= 2) {
+    return { dateOfBirth: dates[0]!.iso, dateOfWeighing: dates[1]!.iso };
+  }
+  if (dates.length === 1) {
+    const iso = dates[0]!.iso;
+    if (Number(iso.slice(0, 4)) >= new Date().getFullYear()) {
+      return { dateOfBirth: "", dateOfWeighing: iso };
+    }
+    return { dateOfBirth: iso, dateOfWeighing: "" };
+  }
+  return { dateOfBirth: "", dateOfWeighing: "" };
+}
+
+function rowFromParts(
+  key: string,
+  head: { name: string; sex: Sex | ""; gradeLevel: GradeLevel | ""; section: string },
+  dates: DateHit[],
+  measurements: { weight: string; height: string },
+  answers: YesNo[],
+): Form1ARow {
+  const dateValues = assignDates(dates);
+  return {
+    key,
+    name: head.name,
+    sex: head.sex,
+    gradeLevel: head.gradeLevel,
+    section: head.section,
+    dateOfBirth: dateValues.dateOfBirth,
+    dateOfWeighing: dateValues.dateOfWeighing,
+    weight: measurements.weight,
+    height: measurements.height,
+    pregnant: answers[0] ?? "",
+    hasYoungChildren: answers[1] ?? "",
+    dewormed: answers[2] ?? "",
+    parentConsentMilk: answers[3] ?? "",
+    fourPs: answers[4] ?? "",
+    sbfpPreviousYears: answers[5] ?? "",
+  };
+}
+
+function parseRowText(text: string, key: string, school: School): Form1ARow {
+  const dates = findDates(text);
+  const head = text.slice(0, dates[0]?.start ?? text.length);
+  const parsedHead = parseHeadText(head, school);
 
   // Measurements sit between the second date and the status words. Without a
   // date, start after the grade or sex so the grade number is not read as a
   // weight.
+  const gradeMatch = head.match(GRADE_RE);
+  const gradeStart = gradeMatch?.index ?? -1;
+  const sexHits = [...(gradeStart >= 0 ? head.slice(0, gradeStart) : head).matchAll(/(^|[\s,.])([MF])(?=[\s,.]|$)/g)];
+  const sexHit = sexHits[sexHits.length - 1];
   const measureStart =
     dates[1]?.end ??
     dates[0]?.end ??
@@ -245,55 +430,98 @@ function parseRowText(text: string, key: string, school: School): Form1ARow {
         ? sexHit.index! + sexHit[0].length
         : 0);
   const tail = text.slice(measureStart);
-  const numbersText = tail
-    .split(STATUS_WORD)[0]!
-    .replace(/\b\d{1,2}\s*[.,]?\s*[yYvV][a-zA-Z0-9/.]{0,5}/g, " ");
-  const numbers = (numbersText.match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) =>
-    n.replace(",", "."),
-  );
-  let weight = "";
-  let height = "";
-  for (const number of numbers) {
-    const value = Number(number);
-    if (!weight && value >= 5 && value <= 150) weight = number;
-    else if (weight && !height && value >= 40 && value <= 220) {
-      height = number;
-      break;
-    }
-  }
-
-  // Two dates are birth then weighing. With one date, a recent year is the
-  // weighing date (the birth date was lost), an older year is the birth date.
-  const thisYear = new Date().getFullYear();
-  let dateOfBirth = "";
-  let dateOfWeighing = "";
-  if (dates.length >= 2) {
-    dateOfBirth = dates[0]!.iso;
-    dateOfWeighing = dates[1]!.iso;
-  } else if (dates.length === 1) {
-    const iso = dates[0]!.iso;
-    if (Number(iso.slice(0, 4)) >= thisYear) dateOfWeighing = iso;
-    else dateOfBirth = iso;
-  }
-
+  const numbers = numbersInText(tail.split(STATUS_WORD)[0]!);
+  const measurements = chooseMeasurements(numbers);
   const answers = parseAnswers(tail);
-  return {
+  return rowFromParts(key, parsedHead, dates, measurements, answers);
+}
+
+/**
+ * Read one learner row from the separate cells of the OCR line.
+ *
+ * Each cell keeps its x position, so the date, age, weight, height and answer
+ * columns stay apart even when a cell is missed or has a stray seam letter.
+ */
+function parseRowFromCells(
+  cells: readonly OcrTextCell[],
+  text: string,
+  key: string,
+  school: School,
+): Form1ARow {
+  const ordered = cells
+    .filter((cell) => cell.text.trim())
+    .map((cell) => ({ ...cell, text: cell.text.replace(/\s+/g, " ").trim() }))
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  if (ordered.length < 2) return parseRowText(text, key, school);
+
+  let firstDateCell = -1;
+  let lastDateCell = -1;
+  const dates: DateHit[] = [];
+  ordered.forEach((cell, index) => {
+    const hits = findDates(cell.text);
+    if (hits.length === 0) return;
+    if (firstDateCell < 0) firstDateCell = index;
+    lastDateCell = index;
+    dates.push(...hits);
+  });
+  // A single box holding the whole row has no column positions; use text.
+  if (dates.length === 0 || firstDateCell <= 0) return parseRowText(text, key, school);
+
+  const headCells = ordered.slice(0, firstDateCell);
+  let head = parseHeadText(headCells.map((cell) => cell.text).join(" "), school);
+  for (let i = headCells.length - 1; i >= 0; i--) {
+    const word = headCells[i]!.text.replace(/[^A-Za-z]/g, "").toLowerCase();
+    let cellSex: Sex | "" = "";
+    if (word === "m" || word === "male") cellSex = "M";
+    else if (word === "f" || word === "female") cellSex = "F";
+    if (!cellSex) continue;
+    const grade = parseGradeAndSection(
+      headCells.slice(i + 1).map((cell) => cell.text).join(" "),
+      getGrades(school),
+    );
+    if (grade.gradeLevel) {
+      const nameCells = headCells.slice(0, i);
+      const first = nameCells[0]?.text.trim() ?? "";
+      const firstIsRowNumber =
+        nameCells.length > 1 && /^[0-9OoQIlSs|©®Θθ°•·]{1,3}$/.test(first);
+      head = {
+        name: cleanName(
+          nameCells.slice(firstIsRowNumber ? 1 : 0).map((cell) => cell.text).join(" "),
+        ),
+        sex: cellSex,
+        gradeLevel: grade.gradeLevel,
+        section: grade.section,
+      };
+    }
+    break;
+  }
+  if (!head.name && !head.sex && !head.gradeLevel) return parseRowText(text, key, school);
+
+  const values: number[] = [];
+  for (const cell of ordered.slice(lastDateCell + 1)) {
+    if (isAgeCell(cell.text)) continue;
+    const value = parseNumericCell(cell.text);
+    if (value != null) {
+      values.push(value);
+      continue;
+    }
+    // A merged number cell ("18 112") still yields both numbers.
+    const tokens = cell.text.split(/\s+/).map(parseNumericCell);
+    if (tokens.length > 1 && tokens.every((token) => token != null)) {
+      values.push(...(tokens as number[]));
+      continue;
+    }
+    // The first non-number cell is the BMI status column.
+    break;
+  }
+  const tailText = ordered.slice(lastDateCell + 1).map((cell) => cell.text).join(" ");
+  return rowFromParts(
     key,
-    name: cleanName(nameRaw),
-    sex,
-    gradeLevel,
-    section,
-    dateOfBirth,
-    dateOfWeighing,
-    weight,
-    height,
-    pregnant: answers[0] ?? "",
-    hasYoungChildren: answers[1] ?? "",
-    dewormed: answers[2] ?? "",
-    parentConsentMilk: answers[3] ?? "",
-    fourPs: answers[4] ?? "",
-    sbfpPreviousYears: answers[5] ?? "",
-  };
+    head,
+    dates,
+    chooseMeasurements(values),
+    parseAnswers(tailText),
+  );
 }
 
 /**
@@ -308,7 +536,13 @@ export function parseForm1AFromOcr(
   school: School,
 ): Form1AExtraction {
   const lines = inputLines
-    .map((line) => ({ ...line, text: line.text.replace(/\s+/g, " ").trim() }))
+    .map((line) => ({
+      ...line,
+      text: line.text.replace(/\s+/g, " ").trim(),
+      cells: line.cells
+        ?.map((cell) => ({ ...cell, text: cell.text.replace(/\s+/g, " ").trim() }))
+        .filter((cell) => cell.text && cell.x >= 0 && cell.width > 0),
+    }))
     .filter((line) => line.text);
   const rawText = lines.map((line) => line.text).join("\n");
   const detectedPeriod = detectPeriod(rawText);
@@ -354,19 +588,61 @@ export function parseForm1AFromOcr(
 
   const rows: Form1ARow[] = [];
   for (const band of bands.sort((a, b) => a.y / a.count - b.y / b.count)) {
-    const text = band.lines
-      .sort((a, b) => a.x - b.x)
+    const orderedLines = [...band.lines].sort((a, b) => a.x - b.x);
+    const text = orderedLines
       .map((line) => line.text)
       .join(" ")
       .replace(/\s+/g, " ")
       .trim();
     const dates = findDates(text);
     if (!looksLikeLearnerRow(text, dates)) continue;
-    const row = parseRowText(text, `row-${rows.length + 1}`, school);
+    const cells = orderedLines.flatMap((line) =>
+      line.cells && line.cells.length > 0
+        ? line.cells
+        : [{ text: line.text, x: line.x, y: line.y, width: Math.max(line.width, 1) }],
+    );
+    const hasCells = orderedLines.some((line) => line.cells && line.cells.length > 1);
+    const row = hasCells
+      ? parseRowFromCells(cells, text, `row-${rows.length + 1}`, school)
+      : parseRowText(text, `row-${rows.length + 1}`, school);
     if (!row.name && !row.dateOfBirth && !row.weight && !row.height && !row.gradeLevel) {
       continue;
     }
     rows.push(row);
+  }
+  // One form usually carries one weighing date. If a row lost that cell or one
+  // digit was misread, use the date most rows agree on.
+  const dowCounts = new Map<string, number>();
+  for (const row of rows) {
+    if (row.dateOfWeighing) {
+      dowCounts.set(row.dateOfWeighing, (dowCounts.get(row.dateOfWeighing) ?? 0) + 1);
+    }
+  }
+  let commonDow = "";
+  let commonCount = 0;
+  for (const [iso, count] of dowCounts) {
+    if (count > commonCount) {
+      commonDow = iso;
+      commonCount = count;
+    }
+  }
+  if (commonDow && commonCount >= 3 && commonCount * 3 >= rows.length * 2) {
+    const digitsOf = (iso: string) => iso.replace(/\D/g, "");
+    const commonDigits = digitsOf(commonDow);
+    const oneDigitOff = (iso: string) => {
+      const digits = digitsOf(iso);
+      if (digits.length !== commonDigits.length) return false;
+      let differences = 0;
+      for (let i = 0; i < digits.length; i++) {
+        if (digits[i] !== commonDigits[i] && ++differences > 1) return false;
+      }
+      return differences === 1;
+    };
+    for (const row of rows) {
+      if (!row.dateOfWeighing || oneDigitOff(row.dateOfWeighing)) {
+        row.dateOfWeighing = commonDow;
+      }
+    }
   }
   return { rows, detectedPeriod, rawText };
 }
@@ -505,7 +781,7 @@ export function rowToStudent(
 // ── The OCR engine (browser only, loaded on first use) ────────────────────────
 
 const OCR_MODEL_PATH = "/ocr-models";
-const MAX_SIDE = 2300;
+const MAX_SIDE = 2400;
 
 interface RawOcrItem {
   text?: string;
@@ -515,7 +791,10 @@ interface RawOcrItem {
 interface OcrService {
   recognize(
     image: HTMLCanvasElement,
-    options?: { minimumConfidence?: number },
+    options?: {
+      minimumConfidence?: number;
+      strategy?: "per-box" | "per-line" | "cross-line";
+    },
   ): Promise<{ lines?: RawOcrItem[][] }>;
 }
 
@@ -546,6 +825,13 @@ async function getOcrService(): Promise<OcrService> {
           charactersDictionary: `${OCR_MODEL_PATH}/dict.txt`,
         },
         detection: { maxSideLength: MAX_SIDE, minimumAreaThreshold: 8 },
+        recognition: {
+          // Each table cell is read on its own crop: narrow columns such as
+          // Sex and Grade stay separate and the cell boxes stay in the result.
+          strategy: "per-box",
+          maxCropSourceSideLength: MAX_SIDE,
+          charactersDictionary: [],
+        },
         session: {
           executionProviders: ["wasm"],
           graphOptimizationLevel: "all",
@@ -564,18 +850,41 @@ async function getOcrService(): Promise<OcrService> {
 }
 
 /**
- * Make a grayscale, higher-contrast copy for the reader. Phone photos of a
- * form are soft and low in contrast; this helps the detector find more rows.
+ * Make a grayscale, higher-contrast copy for the reader when the picture is
+ * dim or has low contrast, like a phone photo. A bright, clean screenshot is
+ * left alone because the extra contrast can blur fine strokes.
  */
-function enhanceForm1ACanvas(source: HTMLCanvasElement): HTMLCanvasElement {
-  const canvas = document.createElement("canvas");
-  canvas.width = source.width;
-  canvas.height = source.height;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) return source;
-  context.drawImage(source, 0, 0);
-  const image = context.getImageData(0, 0, canvas.width, canvas.height);
+function prepareOcrInput(source: HTMLCanvasElement): { canvas: HTMLCanvasElement; dim: boolean } {
+  let image: ImageData;
+  try {
+    const sourceContext = source.getContext("2d", { willReadFrequently: true });
+    if (!sourceContext) return { canvas: source, dim: false };
+    image = sourceContext.getImageData(0, 0, source.width, source.height);
+  } catch {
+    return { canvas: source, dim: false };
+  }
   const data = image.data;
+  const pixels = data.length / 4;
+  const step = Math.max(1, Math.floor(pixels / 120000));
+  const histogram = new Uint32Array(256);
+  let samples = 0;
+  for (let px = 0; px < pixels; px += step) {
+    const i = px * 4;
+    const gray = Math.round(0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!);
+    histogram[gray]!++;
+    samples++;
+  }
+  let accumulated = 0;
+  let p90 = 255;
+  for (let i = 0; i < 256; i++) {
+    accumulated += histogram[i]!;
+    if (accumulated >= samples * 0.9) {
+      p90 = i;
+      break;
+    }
+  }
+  if (p90 >= 225) return { canvas: source, dim: false };
+
   for (let i = 0; i < data.length; i += 4) {
     const gray = 0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!;
     const value = Math.max(0, Math.min(255, 128 + (gray - 128) * 1.6)) | 0;
@@ -584,31 +893,51 @@ function enhanceForm1ACanvas(source: HTMLCanvasElement): HTMLCanvasElement {
     data[i + 2] = value;
     data[i + 3] = 255;
   }
+  const canvas = document.createElement("canvas");
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const context = canvas.getContext("2d");
+  if (!context) return { canvas: source, dim: false };
   context.putImageData(image, 0, 0);
-  return canvas;
+  return { canvas, dim: true };
 }
 
 /** Read the text lines out of a prepared (upright, scaled) picture canvas. */
 export async function recognizeForm1A(canvas: HTMLCanvasElement): Promise<OcrTextLine[]> {
   const service = await getOcrService();
-  const result = await service.recognize(enhanceForm1ACanvas(canvas), {
+  const prepared = prepareOcrInput(canvas);
+  const result = await service.recognize(prepared.canvas, {
     minimumConfidence: 0.3,
+    // Clean tables read best cell by cell. A tilted, dim photo groups lines
+    // together more reliably so one row does not break into several pieces.
+    strategy: prepared.dim ? "per-line" : "per-box",
   });
   const out: OcrTextLine[] = [];
   for (const line of result.lines ?? []) {
-    const items = line.filter((item) => item.text && item.text.trim() && item.box);
+    const items = line
+      .filter((item) => item.text && item.text.trim() && item.box)
+      .sort((a, b) => a.box!.x - b.box!.x);
     if (items.length === 0) continue;
-    const text = items.map((item) => item.text!.trim()).join(" ");
+    const cells: OcrTextCell[] = items.map((item) => ({
+      text: item.text!.trim(),
+      x: item.box!.x,
+      y: item.box!.y + item.box!.height / 2,
+      width: item.box!.width,
+    }));
+    const text = cells.map((cell) => cell.text).join(" ");
     const top = Math.min(...items.map((item) => item.box!.y));
     const bottom = Math.max(...items.map((item) => item.box!.y + item.box!.height));
     const left = Math.min(...items.map((item) => item.box!.x));
     const right = Math.max(...items.map((item) => item.box!.x + item.box!.width));
-    out.push({ text, x: left, y: (top + bottom) / 2, width: right - left });
+    out.push({ text, x: left, y: (top + bottom) / 2, width: right - left, cells });
   }
   return out;
 }
 
-/** Draw the picture upright (quarter turns clockwise) and cap its long side. */
+/**
+ * Draw the picture upright (quarter turns clockwise), bring small pictures up
+ * to a readable size (at most 2x), and cap the long side.
+ */
 export function prepareForm1ACanvas(
   image: HTMLImageElement,
   quarterTurns: number,
@@ -618,7 +947,7 @@ export function prepareForm1ACanvas(
   const swap = turns % 2 === 1;
   const sourceWidth = swap ? image.naturalHeight : image.naturalWidth;
   const sourceHeight = swap ? image.naturalWidth : image.naturalHeight;
-  const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
+  const scale = Math.min(2, maxSide / Math.max(sourceWidth, sourceHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(sourceWidth * scale));
   canvas.height = Math.max(1, Math.round(sourceHeight * scale));
@@ -629,6 +958,8 @@ export function prepareForm1ACanvas(
   context.translate(canvas.width / 2, canvas.height / 2);
   context.rotate((turns * Math.PI) / 2);
   context.scale(scale, scale);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
   context.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
   return canvas;
 }

@@ -66,6 +66,43 @@ export interface ImportFormImageDialogProps {
   ) => Promise<void> | void;
 }
 
+interface PictureItem {
+  id: string;
+  fileName: string;
+  objectUrl: string;
+  previewUrl: string;
+  image: HTMLImageElement;
+  turns: number;
+  hasRead: boolean;
+  rowCount: number;
+  rawText: string;
+  detectedPeriod: Period | "";
+  readError: string;
+}
+
+interface ReadJob {
+  id: string;
+  fileName: string;
+  image: HTMLImageElement;
+  turns: number;
+}
+
+/** A draft row with the picture it came from, so a re-read can replace it. */
+type DialogRow = Form1ARow & { pictureId?: string; source?: string };
+
+function loadPicture(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("The picture could not be opened."));
+    image.src = url;
+  });
+}
+
+function previewFor(image: HTMLImageElement, quarterTurns: number): string {
+  return prepareForm1ACanvas(image, quarterTurns).toDataURL("image/jpeg", 0.72);
+}
+
 export function ImportFormImageDialog({
   t,
   school,
@@ -81,27 +118,31 @@ export function ImportFormImageDialog({
   const closeRef = useRef<HTMLButtonElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  const imageRef = useRef<HTMLImageElement | null>(null);
-  const objectUrlRef = useRef<string>("");
+  const picturesRef = useRef<PictureItem[]>([]);
+  const pictureSeq = useRef(0);
   const runToken = useRef(0);
   const readingRef = useRef(false);
+  const addingRef = useRef(false);
   const periodPickedByHand = useRef(false);
   const importingRef = useRef(false);
 
   const [period, setPeriod] = useState<Period | null>(initialPeriod);
-  const [fileName, setFileName] = useState("");
-  const [previewUrl, setPreviewUrl] = useState("");
-  const [turns, setTurns] = useState(0);
+  const [pictures, setPictures] = useState<PictureItem[]>([]);
+  const [activeId, setActiveId] = useState("");
   const [hasRead, setHasRead] = useState(false);
-  const [reading, setReading] = useState(false);
+  const [readingId, setReadingId] = useState<string | null>(null);
+  const [loadingFiles, setLoadingFiles] = useState(false);
   const [importing, setImporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
-  const [rows, setRows] = useState<Form1ARow[]>([]);
-  const [rawText, setRawText] = useState("");
-  const [detectedPeriod, setDetectedPeriod] = useState<Period | "">("");
+  const [rows, setRows] = useState<DialogRow[]>([]);
 
-  const busy = reading || importing;
+  const busy = readingId !== null || loadingFiles || importing;
+  const activePicture = pictures.find((picture) => picture.id === activeId) ?? pictures[0];
+
+  useEffect(() => {
+    picturesRef.current = pictures;
+  }, [pictures]);
 
   // Mount: lock the page, focus the dialog, and restore the opener on close.
   useEffect(() => {
@@ -112,9 +153,11 @@ export function ImportFormImageDialog({
     return () => {
       runToken.current += 1;
       readingRef.current = false;
-      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = "";
-      imageRef.current = null;
+      addingRef.current = false;
+      for (const picture of picturesRef.current) {
+        URL.revokeObjectURL(picture.objectUrl);
+      }
+      picturesRef.current = [];
       document.body.style.overflow = previousOverflow;
       openerRef.current?.focus?.();
     };
@@ -149,102 +192,263 @@ export function ImportFormImageDialog({
 
   const grades = useMemo(() => getGrades(school), [school]);
 
-  const previewFor = (image: HTMLImageElement, quarterTurns: number) => {
-    const canvas = prepareForm1ACanvas(image, quarterTurns);
-    setPreviewUrl(canvas.toDataURL("image/jpeg", 0.72));
-  };
+  const detectedPeriods = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          pictures
+            .map((picture) => picture.detectedPeriod)
+            .filter((value): value is Period => Boolean(value)),
+        ),
+      ),
+    [pictures],
+  );
+  const detectedPeriod = detectedPeriods.length === 1 ? detectedPeriods[0]! : "";
+  const periodConflict = detectedPeriods.length > 1;
+  const combinedRawText = useMemo(() => {
+    const read = pictures.filter((picture) => picture.rawText);
+    if (read.length === 0) return "";
+    return read
+      .map((picture) =>
+        pictures.length > 1 ? `--- ${picture.fileName} ---\n${picture.rawText}` : picture.rawText,
+      )
+      .join("\n\n");
+  }, [pictures]);
 
-  const readPicture = async (forTurns: number) => {
-    const image = imageRef.current;
-    if (!image || busy || readingRef.current) return;
+  useEffect(() => {
+    if (periodPickedByHand.current) return;
+    if (periodConflict) {
+      setPeriod(null);
+      return;
+    }
+    setPeriod(detectedPeriod || initialPeriod);
+  }, [detectedPeriod, periodConflict, initialPeriod]);
+
+  const readPictures = async (jobs: ReadJob[]) => {
+    if (jobs.length === 0 || readingRef.current || addingRef.current || importingRef.current) return;
     const token = ++runToken.current;
     readingRef.current = true;
-    setReading(true);
     setError("");
+    const failed: string[] = [];
+    const empty: string[] = [];
     try {
-      const canvas = prepareForm1ACanvas(image, forTurns);
-      const lines = await recognizeForm1A(canvas);
-      if (token !== runToken.current) return;
-      const extraction = parseForm1AFromOcr(lines, school);
-      setRawText(extraction.rawText);
-      setDetectedPeriod(extraction.detectedPeriod);
-      if (extraction.detectedPeriod && !periodPickedByHand.current) {
-        setPeriod(extraction.detectedPeriod);
+      for (const job of jobs) {
+        if (token !== runToken.current) return;
+        setReadingId(job.id);
+        try {
+          const canvas = prepareForm1ACanvas(job.image, job.turns);
+          const lines = await recognizeForm1A(canvas);
+          if (token !== runToken.current) return;
+          const extraction = parseForm1AFromOcr(lines, school);
+          const stamp = Date.now();
+          const freshRows: DialogRow[] = extraction.rows.map((row, index) => ({
+            ...row,
+            key: `ocr-${job.id}-${stamp}-${index}`,
+            pictureId: job.id,
+            source: job.fileName,
+          }));
+          setRows((previous) => [
+            ...previous.filter((row) => row.pictureId !== job.id),
+            ...freshRows,
+          ]);
+          setPictures((previous) =>
+            previous.map((picture) =>
+              picture.id === job.id
+                ? {
+                    ...picture,
+                    hasRead: true,
+                    rowCount: freshRows.length,
+                    rawText: extraction.rawText,
+                    detectedPeriod: extraction.detectedPeriod,
+                    readError: "",
+                  }
+                : picture,
+            ),
+          );
+          setHasRead(true);
+          if (freshRows.length === 0) empty.push(job.fileName);
+        } catch (err) {
+          if (token !== runToken.current) return;
+          console.error("[form1a-ocr] picture read failed", job.fileName, err);
+          failed.push(job.fileName);
+          setPictures((previous) =>
+            previous.map((picture) =>
+              picture.id === job.id
+                ? { ...picture, readError: "Could not read this picture." }
+                : picture,
+            ),
+          );
+        }
       }
-      const stamp = Date.now();
-      setRows(extraction.rows.map((row, index) => ({ ...row, key: `ocr-${stamp}-${index}` })));
-      setHasRead(true);
-      if (extraction.rows.length === 0) {
-        setError(
-          "No learner rows were found in this picture. Check that the form reads left to right, rotate it if needed, or add a learner row by hand below.",
+      if (token !== runToken.current) return;
+      const notes: string[] = [];
+      if (failed.length > 0) {
+        notes.push(
+          `Could not read ${failed.join(", ")} in this browser. Reload the page and try again.`,
         );
       }
-    } catch (err) {
-      if (token !== runToken.current) return;
-      console.error("[form1a-ocr] picture read failed", err);
-      setError("The picture could not be read in this browser. Reload the page and try again.");
+      if (empty.length > 0) {
+        notes.push(
+          `No learner rows were found in ${empty.join(", ")}. Check that each form reads left to right, rotate it if needed, or add a learner row by hand below.`,
+        );
+      }
+      if (notes.length > 0) setError(notes.join(" "));
     } finally {
       if (token === runToken.current) {
         readingRef.current = false;
-        setReading(false);
+        setReadingId(null);
       }
     }
   };
 
-  const pickFile = (file: File | undefined) => {
-    if (!file || busy) return;
-    setError("");
-    setHasRead(false);
-    setRows([]);
-    setRawText("");
-    setDetectedPeriod("");
-    periodPickedByHand.current = false;
-    setPeriod(initialPeriod);
-    runToken.current += 1;
-    readingRef.current = false;
-    imageRef.current = null;
-    setPreviewUrl("");
-    setFileName("");
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = "";
-    }
-    const looksLikeImage =
-      /^image\/(?:png|jpeg|jpg|webp|bmp)$/i.test(file.type) || /\.(?:png|jpe?g|webp|bmp)$/i.test(file.name);
-    if (!looksLikeImage) {
-      setError("Choose a picture of the form: JPG, PNG, WebP or BMP.");
-      return;
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setError("That picture is over 15 MB. Use a smaller photo, or crop it to the table and try again.");
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    objectUrlRef.current = url;
-    const image = new Image();
-    image.onload = () => {
-      if (objectUrlRef.current !== url) return;
-      imageRef.current = image;
-      setFileName(file.name);
-      setTurns(0);
-      previewFor(image, 0);
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      objectUrlRef.current = "";
-      setError("That picture could not be opened. Save it as a JPG or PNG and choose it again.");
-    };
-    image.src = url;
+  const readAllPictures = () => {
+    const unread = pictures.filter((picture) => !picture.hasRead);
+    const targets = unread.length > 0 ? unread : pictures;
+    if (targets.length === 0) return;
+    void readPictures(
+      targets.map((picture) => ({
+        id: picture.id,
+        fileName: picture.fileName,
+        image: picture.image,
+        turns: picture.turns,
+      })),
+    );
   };
 
-  const rotate = (delta: number) => {
-    const image = imageRef.current;
-    if (!image || busy) return;
-    const next = (((turns + delta) % 4) + 4) % 4;
-    setTurns(next);
-    previewFor(image, next);
-    // Once the form has been read, turning it upright should read it again.
-    if (hasRead) void readPicture(next);
+  const addFiles = async (fileList: File[]) => {
+    if (
+      fileList.length === 0 ||
+      readingRef.current ||
+      addingRef.current ||
+      importingRef.current
+    ) {
+      return;
+    }
+    addingRef.current = true;
+    setLoadingFiles(true);
+    const token = ++runToken.current;
+    setError("");
+    const firstBatch = pictures.length === 0;
+    const loaded: PictureItem[] = [];
+    const problems: string[] = [];
+    try {
+      for (const file of fileList) {
+        if (token !== runToken.current) {
+          for (const picture of loaded) URL.revokeObjectURL(picture.objectUrl);
+          return;
+        }
+        const looksLikeImage =
+          /^image\/(?:png|jpeg|jpg|webp|bmp)$/i.test(file.type) ||
+          /\.(?:png|jpe?g|webp|bmp)$/i.test(file.name);
+        if (!looksLikeImage) {
+          problems.push(`"${file.name}" is not a JPG, PNG, WebP or BMP picture.`);
+          continue;
+        }
+        if (file.size > MAX_IMAGE_BYTES) {
+          problems.push(`"${file.name}" is over 15 MB. Use a smaller photo, or crop it to the table.`);
+          continue;
+        }
+        const objectUrl = URL.createObjectURL(file);
+        try {
+          const image = await loadPicture(objectUrl);
+          if (token !== runToken.current) {
+            URL.revokeObjectURL(objectUrl);
+            for (const picture of loaded) URL.revokeObjectURL(picture.objectUrl);
+            return;
+          }
+          loaded.push({
+            id: `pic-${Date.now()}-${pictureSeq.current++}`,
+            fileName: file.name || "Form 1A picture",
+            objectUrl,
+            previewUrl: previewFor(image, 0),
+            image,
+            turns: 0,
+            hasRead: false,
+            rowCount: 0,
+            rawText: "",
+            detectedPeriod: "",
+            readError: "",
+          });
+        } catch {
+          URL.revokeObjectURL(objectUrl);
+          if (token !== runToken.current) {
+            for (const picture of loaded) URL.revokeObjectURL(picture.objectUrl);
+            return;
+          }
+          problems.push(
+            `"${file.name}" could not be opened. Save it as a JPG or PNG and choose it again.`,
+          );
+        }
+      }
+      if (token !== runToken.current) {
+        for (const picture of loaded) URL.revokeObjectURL(picture.objectUrl);
+        return;
+      }
+      if (loaded.length > 0) {
+        if (firstBatch) {
+          periodPickedByHand.current = false;
+          setPeriod(initialPeriod);
+          setHasRead(false);
+          setRows([]);
+        }
+        setPictures((previous) => [...previous, ...loaded]);
+        setActiveId((current) => current || loaded[0]!.id);
+      }
+      if (problems.length > 0) setError(problems.join(" "));
+    } finally {
+      if (token === runToken.current) {
+        addingRef.current = false;
+        setLoadingFiles(false);
+      }
+    }
+  };
+
+  const rotatePicture = (delta: number) => {
+    if (!activePicture || busy) return;
+    const next = (((activePicture.turns + delta) % 4) + 4) % 4;
+    let nextPreview = activePicture.previewUrl;
+    try {
+      nextPreview = previewFor(activePicture.image, next);
+    } catch {
+      setError("The picture could not be turned.");
+      return;
+    }
+    setPictures((previous) =>
+      previous.map((picture) =>
+        picture.id === activePicture.id
+          ? { ...picture, turns: next, previewUrl: nextPreview }
+          : picture,
+      ),
+    );
+    // Once this picture has been read, turning it upright reads it again.
+    if (activePicture.hasRead) {
+      void readPictures([
+        {
+          id: activePicture.id,
+          fileName: activePicture.fileName,
+          image: activePicture.image,
+          turns: next,
+        },
+      ]);
+    }
+  };
+
+  const removePicture = (id: string) => {
+    if (busy) return;
+    const target = pictures.find((picture) => picture.id === id);
+    if (!target) return;
+    const remaining = pictures.filter((picture) => picture.id !== id);
+    URL.revokeObjectURL(target.objectUrl);
+    setPictures(remaining);
+    setRows((previous) => previous.filter((row) => row.pictureId !== id));
+    if (activeId === id) setActiveId(remaining[0]?.id ?? "");
+    if (remaining.length === 0) {
+      setRows([]);
+      setHasRead(false);
+      periodPickedByHand.current = false;
+      setPeriod(initialPeriod);
+      setError("");
+    }
   };
 
   const patchRow = (key: string, patch: Partial<Form1ARow>) => {
@@ -298,6 +502,10 @@ export function ImportFormImageDialog({
     const records = analysis.ready.map((row, index) =>
       rowToStudent(row, school.id, sy, period, `img-${stamp}-${index}`),
     );
+    const importSource =
+      pictures.length > 1
+        ? `${pictures.length} Form 1A pictures`
+        : pictures[0]?.fileName || "Form 1A picture";
     setError("");
     importingRef.current = true;
     setImporting(true);
@@ -305,7 +513,7 @@ export function ImportFormImageDialog({
       await onImported(records, period, {
         invalid: analysis.invalid,
         duplicates: analysis.duplicates,
-        fileName: fileName || "Form 1A picture",
+        fileName: importSource,
       });
     } catch (err) {
       setError(
@@ -362,9 +570,31 @@ export function ImportFormImageDialog({
     </>
   );
 
-  const periodNote = detectedPeriod
-    ? `Detected “${detectedPeriod}” in the form title — change it if this picture is for another period.`
-    : "The picture does not name a period. Pick the one it belongs to.";
+  const periodNote = periodConflict
+    ? `The pictures name different periods (${detectedPeriods.join(", ")}). Pick the one this import belongs to.`
+    : detectedPeriod
+      ? `Detected “${detectedPeriod}” in the form title — change it if these pictures are for another period.`
+      : "The pictures do not name a period. Pick the one they belong to.";
+
+  const activeIndex = activePicture ? pictures.indexOf(activePicture) : -1;
+  const readingPicture = readingId ? pictures.find((picture) => picture.id === readingId) : undefined;
+  const readingIndex = readingPicture ? pictures.indexOf(readingPicture) : -1;
+  const unreadCount = pictures.filter((picture) => !picture.hasRead).length;
+  const readLabel = readingPicture
+    ? pictures.length > 1
+      ? `Reading picture ${readingIndex + 1} of ${pictures.length}…`
+      : "Reading the form…"
+    : pictures.length === 0
+      ? "Read the form"
+      : pictures.length === 1
+        ? unreadCount > 0
+          ? "Read the form"
+          : "Read the form again"
+        : unreadCount === pictures.length
+          ? "Read all pictures"
+          : unreadCount > 0
+            ? `Read ${unreadCount} more picture${unreadCount === 1 ? "" : "s"}`
+            : "Read all pictures again";
 
   const importLabel = importing
     ? `Importing ${analysis.ready.length} record${analysis.ready.length === 1 ? "" : "s"}…`
@@ -437,10 +667,10 @@ export function ImportFormImageDialog({
               Admin · Data Entry
             </div>
             <h2 id={titleId} className="text-base font-semibold mt-0.5" style={{ color: t.text }}>
-              Import learners from a Form 1A picture
+              Import learners from Form 1A pictures
             </h2>
             <p id={descriptionId} className="text-[11px] mt-1" style={{ color: t.dim }}>
-              {school.name} · SY {sy} · read on this device, not uploaded
+              {school.name} · SY {sy} · pictures are read on this device, not uploaded
             </p>
           </div>
           <button
@@ -475,11 +705,11 @@ export function ImportFormImageDialog({
               lineHeight: 1.6,
             }}
           >
-            <strong style={{ color: t.text }}>Use a clear photo or screenshot of a filled Form 1A.</strong>{" "}
-            If the text is sideways, turn the picture until it reads left to right, then press{" "}
-            <strong style={{ color: t.text }}>Read the form</strong>. The text is read on this device.
-            Every row is a draft you can change or remove, and the reader can miss a row — check the
-            rows against the picture before you import.
+            <strong style={{ color: t.text }}>Use clear photos or screenshots of a filled Form 1A.</strong>{" "}
+            You can choose more than one picture — for example, page 1 and page 2. For each picture,
+            turn it until the text reads left to right. Rows from all pictures join one review list. The
+            text is read on this device. Every row is a draft you can change or remove, and the reader
+            can miss a row — check the rows against the pictures before you import.
           </div>
 
           <div
@@ -491,7 +721,7 @@ export function ImportFormImageDialog({
             onDrop={(event: DragEvent<HTMLDivElement>) => {
               event.preventDefault();
               setDragOver(false);
-              if (!busy) pickFile(event.dataTransfer.files[0]);
+              if (!busy) void addFiles(Array.from(event.dataTransfer.files));
             }}
             style={{
               border: `1px dashed ${dragOver ? t.accent : t.border}`,
@@ -504,20 +734,76 @@ export function ImportFormImageDialog({
             <input
               ref={fileRef}
               type="file"
+              multiple
               tabIndex={-1}
               accept="image/png,image/jpeg,image/webp,image/bmp"
               className="sr-only"
               onChange={(event) => {
-                const file = event.target.files?.[0];
+                const files = Array.from(event.target.files ?? []);
                 event.target.value = "";
-                pickFile(file);
+                void addFiles(files);
               }}
             />
-            {previewUrl ? (
+            {activePicture ? (
               <div className="flex flex-col items-center gap-3">
+                {pictures.length > 1 && (
+                  <div
+                    className="flex items-center justify-center gap-1.5 flex-wrap"
+                    role="group"
+                    aria-label="Chosen pictures"
+                  >
+                    {pictures.map((picture, index) => (
+                      <button
+                        key={picture.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setActiveId(picture.id)}
+                        aria-pressed={picture.id === activePicture.id}
+                        aria-label={`Show picture ${index + 1} of ${pictures.length}: ${picture.fileName}`}
+                        title={picture.fileName}
+                        className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] rounded-sm border cursor-pointer max-w-[260px]"
+                        style={
+                          picture.id === activePicture.id
+                            ? {
+                                background: t.accentBg,
+                                color: t.accent,
+                                borderColor: `${t.accent}66`,
+                              }
+                            : {
+                                background: t.surface,
+                                color: t.sub,
+                                borderColor: t.border,
+                                opacity: busy ? 0.6 : 1,
+                              }
+                        }
+                      >
+                        <span className="font-semibold" style={{ flex: "none" }}>
+                          {index + 1}
+                        </span>
+                        <span className="truncate">{picture.fileName}</span>
+                        <span
+                          style={{
+                            flex: "none",
+                            color: picture.readError
+                              ? t.danger
+                              : picture.hasRead
+                                ? t.accent
+                                : t.dim,
+                          }}
+                        >
+                          {picture.readError
+                            ? "· failed"
+                            : picture.hasRead
+                              ? `· ${picture.rowCount} row${picture.rowCount === 1 ? "" : "s"}`
+                              : "· not read"}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <img
-                  src={previewUrl}
-                  alt={`Preview of ${fileName || "the chosen Form 1A picture"}`}
+                  src={activePicture.previewUrl}
+                  alt={`Preview of ${activePicture.fileName || "the chosen Form 1A picture"}`}
                   style={{
                     display: "block",
                     maxWidth: "100%",
@@ -529,24 +815,35 @@ export function ImportFormImageDialog({
                   }}
                 />
                 <div className="flex items-center justify-center gap-2 flex-wrap">
-                  <span className="text-[11px]" style={{ color: t.sub }}>
-                    {fileName}
+                  <span
+                    className="text-[11px] font-semibold"
+                    style={{
+                      color: t.sub,
+                      maxWidth: 280,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                    title={activePicture.fileName}
+                  >
+                    {pictures.length > 1 ? `Picture ${activeIndex + 1} of ${pictures.length}: ` : ""}
+                    {activePicture.fileName}
                   </span>
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => rotate(-1)}
+                    onClick={() => rotatePicture(-1)}
                     style={{ ...buttonStyle(), padding: "6px 11px", fontSize: 12, opacity: busy ? 0.6 : 1 }}
-                    aria-label="Rotate the picture a quarter turn left"
+                    aria-label="Rotate this picture a quarter turn left"
                   >
                     ↺ Rotate left
                   </button>
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => rotate(1)}
+                    onClick={() => rotatePicture(1)}
                     style={{ ...buttonStyle(), padding: "6px 11px", fontSize: 12, opacity: busy ? 0.6 : 1 }}
-                    aria-label="Rotate the picture a quarter turn right"
+                    aria-label="Rotate this picture a quarter turn right"
                   >
                     ↻ Rotate right
                   </button>
@@ -556,12 +853,28 @@ export function ImportFormImageDialog({
                     onClick={() => fileRef.current?.click()}
                     style={{ ...buttonStyle(), padding: "6px 11px", fontSize: 12, opacity: busy ? 0.6 : 1 }}
                   >
-                    Choose another picture
+                    {pictures.length === 1 ? "Add another picture" : "Add more pictures"}
                   </button>
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void readPicture(turns)}
+                    onClick={() => removePicture(activePicture.id)}
+                    style={{
+                      ...buttonStyle(),
+                      padding: "6px 11px",
+                      fontSize: 12,
+                      color: t.danger,
+                      borderColor: `${t.danger}45`,
+                      opacity: busy ? 0.6 : 1,
+                    }}
+                    aria-label={`Remove ${activePicture.fileName}`}
+                  >
+                    Remove picture
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={readAllPictures}
                     style={{
                       ...buttonStyle(true),
                       padding: "6px 12px",
@@ -570,13 +883,13 @@ export function ImportFormImageDialog({
                       cursor: busy ? "wait" : "pointer",
                     }}
                   >
-                    {reading ? "Reading the form…" : hasRead ? "Read the form again" : "Read the form"}
+                    {readLabel}
                   </button>
                 </div>
                 <p className="text-[10px]" style={{ color: t.dim }}>
-                  {reading
-                    ? "Reading the form… the first read can take 10–30 seconds. Keep this tab open."
-                    : `Turn ${(turns % 4) + 1} of 4 quarter turns clockwise — the title should read left to right.`}
+                  {readingPicture
+                    ? `Reading ${readingPicture.fileName} (${readingIndex + 1} of ${pictures.length})… the first read can take 10–30 seconds per picture. Keep this tab open.`
+                    : `Turn ${(activePicture.turns % 4) + 1} of 4 quarter turns clockwise — the title should read left to right.${pictures.length > 1 ? " Check each picture before you press Read." : ""}`}
                 </p>
               </div>
             ) : (
@@ -585,10 +898,10 @@ export function ImportFormImageDialog({
                   ▣
                 </div>
                 <div className="text-sm font-semibold mt-1" style={{ color: t.text }}>
-                  Drop the Form 1A picture here
+                  Drop Form 1A pictures here
                 </div>
                 <p className="text-[10px] mt-1" style={{ color: t.dim }}>
-                  JPG, PNG, WebP or BMP · up to 15 MB · the form text stays on this device
+                  JPG, PNG, WebP or BMP · up to 15 MB each · choose one or more pictures
                 </p>
                 <button
                   type="button"
@@ -603,7 +916,7 @@ export function ImportFormImageDialog({
                     fontFamily: "'Outfit',sans-serif",
                   }}
                 >
-                  Choose picture
+                  {loadingFiles ? "Opening pictures…" : "Choose pictures"}
                 </button>
               </>
             )}
@@ -725,8 +1038,8 @@ export function ImportFormImageDialog({
                     lineHeight: 1.6,
                   }}
                 >
-                  No learner rows are in the list yet. Read the picture again, or add a learner row by
-                  hand from the picture.
+                  No learner rows are in the list yet. Read the pictures again, or add a learner row by
+                  hand from a picture.
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
@@ -755,6 +1068,15 @@ export function ImportFormImageDialog({
                           <span className="text-[10px] font-semibold" style={{ color: t.text }}>
                             Row {index + 1}
                           </span>
+                          {row.source && pictures.length > 1 && (
+                            <span
+                              className="text-[9px] truncate"
+                              title={row.source}
+                              style={{ color: t.dim, maxWidth: 220 }}
+                            >
+                              {row.source}
+                            </span>
+                          )}
                           {problems.length === 0 && !duplicate && (
                             <span className="text-[10px] font-semibold" style={{ color: t.accent }}>
                               ✓ Ready
@@ -959,7 +1281,7 @@ export function ImportFormImageDialog({
                 }}
               >
                 <summary className="px-3 py-2 text-[10px] cursor-pointer" style={{ color: t.sub }}>
-                  Text read from the picture — check for rows the reader missed
+                  Text read from the pictures — check for rows the reader missed
                 </summary>
                 <pre
                   className="px-3 pb-3 text-[10px] whitespace-pre-wrap"
@@ -971,7 +1293,7 @@ export function ImportFormImageDialog({
                     lineHeight: 1.5,
                   }}
                 >
-                  {rawText || "No text was read."}
+                  {combinedRawText || "No text was read."}
                 </pre>
               </details>
             </>

@@ -1469,7 +1469,7 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
                   className="px-3 py-1.5 text-xs font-semibold rounded-sm cursor-pointer border transition-colors"
                   style={{ background: t.surface, color: t.accent, borderColor: t.accent + "55" }}
                 >
-                  ▣ Import Image
+                  ▣ Import Images
                 </button>
               </>
             )}
