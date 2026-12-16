@@ -175,7 +175,7 @@ function parseGradeAndSection(
 function yesNoValue(token: string): YesNo | null {
   const word = token.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (!word || word.length > 4) return null;
-  if (/^(?:none|null)$/.test(word)) return null;
+  if (/^(?:none|null|na)$/.test(word)) return null;
   if (/^[yt][a-z0-9]{0,2}$/.test(word)) return "Yes";
   if (/^n[a-z0-9]{0,2}$/.test(word)) return "No";
   return null;
@@ -215,7 +215,8 @@ function parseRowText(text: string, key: string, school: School): Form1ARow {
 
   // "REYES, LOVE M F Grade 1": a middle initial may sit before the sex, so the
   // last single M or F before the grade is the sex column.
-  const gradeStart = head.search(GRADE_RE);
+  const gradeMatch = head.match(GRADE_RE);
+  const gradeStart = gradeMatch?.index ?? -1;
   const beforeGrade = gradeStart >= 0 ? head.slice(0, gradeStart) : head;
   const sexHits = [...beforeGrade.matchAll(/(^|[\s,.])([MF])(?=[\s,.]|$)/g)];
   const sexHit = sexHits[sexHits.length - 1];
@@ -232,8 +233,18 @@ function parseRowText(text: string, key: string, school: School): Form1ARow {
   }
   const { gradeLevel, section } = parseGradeAndSection(gradeRaw, grades);
 
-  // Measurements sit between the second date and the status words.
-  const tail = text.slice(dates[1]?.end ?? dates[0]?.end ?? 0);
+  // Measurements sit between the second date and the status words. Without a
+  // date, start after the grade or sex so the grade number is not read as a
+  // weight.
+  const measureStart =
+    dates[1]?.end ??
+    dates[0]?.end ??
+    (gradeMatch && gradeStart >= 0
+      ? gradeStart + gradeMatch[0].length
+      : sexHit
+        ? sexHit.index! + sexHit[0].length
+        : 0);
+  const tail = text.slice(measureStart);
   const numbersText = tail
     .split(STATUS_WORD)[0]!
     .replace(/\b\d{1,2}\s*[.,]?\s*[yYvV][a-zA-Z0-9/.]{0,5}/g, " ");
@@ -407,8 +418,13 @@ export function rowProblems(
   }
   if (!row.dateOfWeighing) {
     problems.push("Date of weighing is missing.");
-  } else if (Date.parse(`${row.dateOfWeighing}T00:00:00`) > today) {
-    problems.push("Date of weighing is in the future.");
+  } else {
+    if (Date.parse(`${row.dateOfWeighing}T00:00:00`) > today) {
+      problems.push("Date of weighing is in the future.");
+    }
+    if (row.dateOfBirth && row.dateOfWeighing < row.dateOfBirth) {
+      problems.push("Date of weighing is before the date of birth.");
+    }
   }
   return problems;
 }

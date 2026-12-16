@@ -84,6 +84,8 @@ export function ImportFormImageDialog({
   const imageRef = useRef<HTMLImageElement | null>(null);
   const objectUrlRef = useRef<string>("");
   const runToken = useRef(0);
+  const readingRef = useRef(false);
+  const periodPickedByHand = useRef(false);
   const importingRef = useRef(false);
 
   const [period, setPeriod] = useState<Period | null>(initialPeriod);
@@ -108,8 +110,12 @@ export function ImportFormImageDialog({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      document.body.style.overflow = previousOverflow;
+      runToken.current += 1;
+      readingRef.current = false;
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = "";
+      imageRef.current = null;
+      document.body.style.overflow = previousOverflow;
       openerRef.current?.focus?.();
     };
   }, []);
@@ -150,8 +156,9 @@ export function ImportFormImageDialog({
 
   const readPicture = async (forTurns: number) => {
     const image = imageRef.current;
-    if (!image || busy) return;
+    if (!image || busy || readingRef.current) return;
     const token = ++runToken.current;
+    readingRef.current = true;
     setReading(true);
     setError("");
     try {
@@ -161,7 +168,9 @@ export function ImportFormImageDialog({
       const extraction = parseForm1AFromOcr(lines, school);
       setRawText(extraction.rawText);
       setDetectedPeriod(extraction.detectedPeriod);
-      if (extraction.detectedPeriod) setPeriod(extraction.detectedPeriod);
+      if (extraction.detectedPeriod && !periodPickedByHand.current) {
+        setPeriod(extraction.detectedPeriod);
+      }
       const stamp = Date.now();
       setRows(extraction.rows.map((row, index) => ({ ...row, key: `ocr-${stamp}-${index}` })));
       setHasRead(true);
@@ -175,7 +184,10 @@ export function ImportFormImageDialog({
       console.error("[form1a-ocr] picture read failed", err);
       setError("The picture could not be read in this browser. Reload the page and try again.");
     } finally {
-      if (token === runToken.current) setReading(false);
+      if (token === runToken.current) {
+        readingRef.current = false;
+        setReading(false);
+      }
     }
   };
 
@@ -186,7 +198,17 @@ export function ImportFormImageDialog({
     setRows([]);
     setRawText("");
     setDetectedPeriod("");
+    periodPickedByHand.current = false;
+    setPeriod(initialPeriod);
     runToken.current += 1;
+    readingRef.current = false;
+    imageRef.current = null;
+    setPreviewUrl("");
+    setFileName("");
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = "";
+    }
     const looksLikeImage =
       /^image\/(?:png|jpeg|jpg|webp|bmp)$/i.test(file.type) || /\.(?:png|jpe?g|webp|bmp)$/i.test(file.name);
     if (!looksLikeImage) {
@@ -197,7 +219,6 @@ export function ImportFormImageDialog({
       setError("That picture is over 15 MB. Use a smaller photo, or crop it to the table and try again.");
       return;
     }
-    if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     const url = URL.createObjectURL(file);
     objectUrlRef.current = url;
     const image = new Image();
@@ -658,6 +679,7 @@ export function ImportFormImageDialog({
                       key={candidate}
                       type="button"
                       onClick={() => {
+                        periodPickedByHand.current = true;
                         setPeriod(candidate);
                         setError("");
                       }}
@@ -923,7 +945,7 @@ export function ImportFormImageDialog({
                     lineHeight: 1.55,
                   }}
                 >
-                  {analysis.duplicates} row{analysis.duplicates === 1 ? "" : "s"} duplicate a learner
+                  {analysis.duplicates} row{analysis.duplicates === 1 ? " duplicates" : "s duplicate"} a learner
                   already on file for {period ?? "the chosen period"} in this school, or another row
                   above. {analysis.duplicates === 1 ? "It" : "They"} will not be added again.
                 </div>
@@ -969,11 +991,11 @@ export function ImportFormImageDialog({
             <button
               type="button"
               onClick={onClose}
-              disabled={importing}
+              disabled={busy}
               style={{
                 ...buttonStyle(),
-                opacity: importing ? 0.6 : 1,
-                cursor: importing ? "wait" : "pointer",
+                opacity: busy ? 0.6 : 1,
+                cursor: busy ? "wait" : "pointer",
               }}
             >
               Cancel
