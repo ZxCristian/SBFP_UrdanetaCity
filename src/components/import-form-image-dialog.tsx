@@ -19,6 +19,8 @@ import {
 } from "react";
 import type { TC } from "@/sbfp-app";
 import {
+  BMI_STATUSES,
+  HFA_STATUSES,
   PERIODS,
   getGrades,
   type GradeLevel,
@@ -561,6 +563,31 @@ export function ImportFormImageDialog({
       {node}
     </label>
   );
+
+  /** A prefilled status select with an Auto choice for the worked-out value. */
+  const statusField = (
+    label: string,
+    value: string,
+    options: readonly string[],
+    onChange: (value: string) => void,
+    ariaLabel: string,
+  ) =>
+    field(
+      label,
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        style={selectStyle}
+        aria-label={ariaLabel}
+      >
+        <option value="">Auto</option>
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>,
+    );
 
   const yesNoOptions = (
     <>
@@ -1210,6 +1237,32 @@ export function ImportFormImageDialog({
                               aria-label={`Row ${index + 1} height`}
                             />,
                           )}
+                          {statusField(
+                            "BMI-A status",
+                            derived.bmiStatus,
+                            BMI_STATUSES,
+                            (value) =>
+                              patchRow(row.key, { bmiStatus: value as Form1ARow["bmiStatus"] }),
+                            `Row ${index + 1} BMI-A status`,
+                          )}
+                          {statusField(
+                            "HFA status",
+                            derived.hfaStatus,
+                            HFA_STATUSES,
+                            (value) =>
+                              patchRow(row.key, { hfaStatus: value as Form1ARow["hfaStatus"] }),
+                            `Row ${index + 1} HFA status`,
+                          )}
+                          {statusField(
+                            "Classification",
+                            derived.classification,
+                            ["Primary", "Secondary"],
+                            (value) =>
+                              patchRow(row.key, {
+                                classificationOfBeneficiary: value as Form1ARow["classificationOfBeneficiary"],
+                              }),
+                            `Row ${index + 1} beneficiary classification`,
+                          )}
                           {YES_NO_FIELDS.map(({ key, label }) =>
                             field(
                               label,
@@ -1233,12 +1286,11 @@ export function ImportFormImageDialog({
                           className="px-3 pb-2.5 text-[10px]"
                           style={{ color: t.dim, lineHeight: 1.55 }}
                         >
-                          Worked out: BMI {derived.bmi || "—"} · BMI status {derived.bmiStatus || "—"} ·
-                          HFA status {derived.hfaStatus || "—"} · Classification{" "}
-                          {derived.classification || "—"}
+                          Worked out: BMI {derived.bmi || "—"}
                           {derived.ageYears
                             ? ` · Age ${derived.ageYears} yrs ${derived.ageMonths || "0"} mos`
-                            : ""}
+                            : ""}{" "}
+                          · Check BMI-A, HFA and Classification against the picture.
                         </div>
 
                         {problems.length > 0 && (

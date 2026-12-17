@@ -59,6 +59,10 @@ export interface Form1ARow {
   dateOfWeighing: string;
   weight: string;
   height: string;
+  /** Printed BMI-A, HFA and beneficiary class, when the picture shows them. */
+  bmiStatus: BMIStatus;
+  hfaStatus: HFAStatus;
+  classificationOfBeneficiary: "Primary" | "Secondary" | "";
   pregnant: YesNo;
   hasYoungChildren: YesNo;
   dewormed: YesNo;
@@ -222,11 +226,97 @@ function parseAnswers(text: string): YesNo[] {
   return answers.reverse();
 }
 
+type StatusReading = Pick<Form1ARow, "bmiStatus" | "hfaStatus" | "classificationOfBeneficiary">;
+
+/**
+ * The printed BMI-A, HFA and Classification cells, with the common OCR
+ * misspellings the parser already knows from the rest of the form.
+ */
+const STATUS_SCAN =
+  /\b(?:(severe(?:ly)?|severelly|soverely|5everely)\s*)?(wast[a-z0-9]{1,5}|st(?:unt|urt)[a-z0-9]{0,4}|[o0]verweight|obese|tall)\b|\b(n[o0a]rma[l1]?|n[o0]rme?l)\b/gi;
+
+/** Printed short codes used in the BMI-A and HFA columns. */
+const BMI_STATUS_CODES: Record<string, BMIStatus> = {
+  W: "Wasted",
+  SW: "Severely Wasted",
+  N: "Normal",
+  O: "Overweight",
+  OB: "Obese",
+};
+const HFA_STATUS_CODES: Record<string, HFAStatus> = {
+  S: "Stunted",
+  SS: "Severely Stunted",
+  N: "Normal",
+  T: "Tall",
+};
+const CLASSIFICATION_WORD = /\b(pr[il1]mary|primarv|[s5]econdary)\b/i;
+
+/** A known BMI-A or HFA code in this token, or "" for any other token. */
+function statusCodeOf(token: string): string {
+  let code = token.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  // One-letter codes sometimes read as their look-alike digit.
+  if (code === "0") code = "O";
+  else if (code === "5") code = "S";
+  return (BMI_STATUS_CODES[code] ?? HFA_STATUS_CODES[code]) ? code : "";
+}
+
+/** Fill the BMI-A or HFA status from one code token when its column is empty. */
+function applyStatusCode(reading: StatusReading, token: string): void {
+  const code = statusCodeOf(token);
+  if (!code) return;
+  const bmi = BMI_STATUS_CODES[code];
+  const hfa = HFA_STATUS_CODES[code];
+  if (bmi && !reading.bmiStatus) reading.bmiStatus = bmi;
+  else if (hfa && !reading.hfaStatus) reading.hfaStatus = hfa;
+}
+
+/** Read the printed BMI-A, HFA and Primary/Secondary class from the row text. */
+function parseStatusReading(text: string): StatusReading {
+  const classMatch = CLASSIFICATION_WORD.exec(text);
+  const reading: StatusReading = {
+    bmiStatus: "",
+    hfaStatus: "",
+    classificationOfBeneficiary: classMatch
+      ? /^[s5]/i.test(classMatch[1]!)
+        ? "Secondary"
+        : "Primary"
+      : "",
+  };
+  // The short codes (W, S, N, O, T) sit before the Classification cell.
+  const codeText = classMatch ? text.slice(0, classMatch.index) : text;
+  for (const token of codeText.split(/\s+/)) applyStatusCode(reading, token);
+  for (const match of text.matchAll(STATUS_SCAN)) {
+    const [, severe, status, normal] = match;
+    if (status) {
+      const word = status.toLowerCase();
+      const isSevere = Boolean(severe);
+      if (word.startsWith("wast")) {
+        reading.bmiStatus = isSevere ? "Severely Wasted" : "Wasted";
+      } else if (/^st(?:unt|urt)/.test(word)) {
+        reading.hfaStatus = isSevere ? "Severely Stunted" : "Stunted";
+      } else if (/^[o0]verweight/.test(word)) {
+        reading.bmiStatus = "Overweight";
+      } else if (word.startsWith("obese")) {
+        reading.bmiStatus = "Obese";
+      } else if (word.startsWith("tall")) {
+        reading.hfaStatus = "Tall";
+      }
+    } else if (normal) {
+      // BMI-A comes before HFA, so the first Normal is the BMI class.
+      if (!reading.bmiStatus) reading.bmiStatus = "Normal";
+      else if (!reading.hfaStatus) reading.hfaStatus = "Normal";
+    }
+  }
+  return reading;
+}
+
 /** A number cell as OCR may spell it, with stray seam letters removed. */
 function parseNumericCell(text: string): number | null {
   let cleaned = text.trim().replace(/^[|:;]+|[|:;]+$/g, "");
   cleaned = cleaned.replace(/[.,]+$/g, "");
   if (!cleaned) return null;
+  // A lone letter or digit ("O", "S", "0", "5") is a status code, not a measure.
+  if (/^[A-Za-z0-9]$/.test(cleaned)) return null;
   const match = cleaned.match(
     /^([0-9OoQIlSsBcC|]+(?:[.,][0-9OoQIlSsBcC|]+)?)(.*)$/,
   );
@@ -239,9 +329,13 @@ function parseNumericCell(text: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-/** An age cell such as "5y10", "7.yi0" or "67 months". */
+/** An age cell such as "5y10", "7.yi0", "0/69" or "67 months". */
 function isAgeCell(text: string): boolean {
-  return /\d\s*[.,]?\s*[yYvV]/.test(text) || /\bmonths?\b/i.test(text);
+  return (
+    /\d\s*[.,]?\s*[yYvV]/.test(text) ||
+    /\bmonths?\b/i.test(text) ||
+    /^[0-9OoQIlSsBcC]{1,2}\s*[/|]\s*[0-9OoQIlSsBcC]{1,2}$/.test(text.trim())
+  );
 }
 
 function formatNumber(value: number): string {
@@ -262,9 +356,10 @@ function isWeight(value: number): boolean {
 /**
  * Pick weight and height from the number cells after the weighing date.
  *
- * The columns are Age, Weight, Height, BMI. The age is a month count on the
- * new form ("67") and has a y/m label on the old form ("5y10"). The BMI cell
- * is optional and is not kept because the app works it out again.
+ * The columns are Age, Weight, Height, BMI. The Age column is only skipped,
+ * never saved: the saved age is worked out from the birth date and the date
+ * of weighing. The BMI cell is optional and is not kept because the app works
+ * it out again.
  */
 function chooseMeasurements(values: number[]): { weight: string; height: string } {
   let best: { wi: number; hi: number; score: number; height: number } | null = null;
@@ -318,6 +413,7 @@ function numbersInText(text: string): number[] {
     " ",
   );
   for (const token of withoutAge.split(/\s+/)) {
+    if (statusCodeOf(token)) continue;
     const value = parseNumericCell(token);
     if (value != null) values.push(value);
   }
@@ -330,7 +426,7 @@ const NON_ROW =
 
 /** The first status word after the measurements, where the numbers end. */
 const STATUS_WORD =
-  /\b(?:normal|narmal|norma[l1]?|norme?l|wasted|wast(?:6d|bd|od)|severely|soverely|stunted|sturtpd|overweight|obese|primary|pr[il1]mary|secondary)\b/i;
+  /\b(?:normal|narmal|norma[l1]?|norme?l|wasted|wast(?:6d|bd|od)|severely|soverely|stunted|sturtpd|overweight|obese|tall|primary|pr[il1]mary|secondary)\b/i;
 
 function looksLikeLearnerRow(text: string, dates: DateHit[]): boolean {
   if (!text || text.length < 3 || NON_ROW.test(text)) return false;
@@ -388,6 +484,7 @@ function rowFromParts(
   dates: DateHit[],
   measurements: { weight: string; height: string },
   answers: YesNo[],
+  statuses: StatusReading,
 ): Form1ARow {
   const dateValues = assignDates(dates);
   return {
@@ -400,6 +497,7 @@ function rowFromParts(
     dateOfWeighing: dateValues.dateOfWeighing,
     weight: measurements.weight,
     height: measurements.height,
+    ...statuses,
     pregnant: answers[0] ?? "",
     hasYoungChildren: answers[1] ?? "",
     dewormed: answers[2] ?? "",
@@ -433,7 +531,7 @@ function parseRowText(text: string, key: string, school: School): Form1ARow {
   const numbers = numbersInText(tail.split(STATUS_WORD)[0]!);
   const measurements = chooseMeasurements(numbers);
   const answers = parseAnswers(tail);
-  return rowFromParts(key, parsedHead, dates, measurements, answers);
+  return rowFromParts(key, parsedHead, dates, measurements, answers, parseStatusReading(tail));
 }
 
 /**
@@ -497,30 +595,52 @@ function parseRowFromCells(
   }
   if (!head.name && !head.sex && !head.gradeLevel) return parseRowText(text, key, school);
 
+  const afterDate = ordered.slice(lastDateCell + 1);
   const values: number[] = [];
-  for (const cell of ordered.slice(lastDateCell + 1)) {
+  let statusStart = afterDate.length;
+  for (let i = 0; i < afterDate.length; i++) {
+    const cell = afterDate[i]!;
     if (isAgeCell(cell.text)) continue;
+    if (statusCodeOf(cell.text)) {
+      statusStart = i;
+      break;
+    }
     const value = parseNumericCell(cell.text);
     if (value != null) {
       values.push(value);
       continue;
     }
-    // A merged number cell ("18 112") still yields both numbers.
-    const tokens = cell.text.split(/\s+/).map(parseNumericCell);
-    if (tokens.length > 1 && tokens.every((token) => token != null)) {
+    // A merged number cell ("18 112" or "0/69 14") yields its numbers.
+    const tokens = cell.text
+      .split(/\s+/)
+      .filter((part) => !isAgeCell(part))
+      .map(parseNumericCell);
+    if (tokens.length > 0 && tokens.every((token) => token != null)) {
       values.push(...(tokens as number[]));
       continue;
     }
-    // The first non-number cell is the BMI status column.
+    // The first non-number cell starts the BMI-A, HFA and Classification columns.
+    statusStart = i;
     break;
   }
-  const tailText = ordered.slice(lastDateCell + 1).map((cell) => cell.text).join(" ");
+  const tailText = afterDate.map((cell) => cell.text).join(" ");
+  const statusText = afterDate
+    .slice(statusStart)
+    .map((cell) => cell.text)
+    .join(" ");
+  let measurements = chooseMeasurements(values);
+  if (!measurements.weight || !measurements.height) {
+    // A row whose tail is one merged cell still has its numbers in the text.
+    const fromText = chooseMeasurements(numbersInText(tailText.split(STATUS_WORD)[0]!));
+    if (fromText.weight && fromText.height) measurements = fromText;
+  }
   return rowFromParts(
     key,
     head,
     dates,
-    chooseMeasurements(values),
+    measurements,
     parseAnswers(tailText),
+    parseStatusReading(statusText),
   );
 }
 
@@ -659,6 +779,9 @@ export function blankForm1ARow(key: string): Form1ARow {
     dateOfWeighing: "",
     weight: "",
     height: "",
+    bmiStatus: "",
+    hfaStatus: "",
+    classificationOfBeneficiary: "",
     pregnant: "",
     hasYoungChildren: "",
     dewormed: "",
@@ -719,7 +842,11 @@ export function rowDerived(row: Form1ARow): RowDerived {
   const weight = row.weight.trim();
   const height = row.height.trim();
   const bmi = calcBMI(weight, height);
-  const age = computeAge(row.dateOfBirth, row.dateOfWeighing);
+  // Age comes from the birth date and the date of weighing, not the printed Age cell.
+  const age =
+    row.dateOfBirth && row.dateOfWeighing
+      ? computeAge(row.dateOfBirth, row.dateOfWeighing)
+      : { years: "", months: "" };
   const measured = classifyFromMeasurements({
     sex: row.sex,
     ageYears: age.years,
@@ -730,13 +857,19 @@ export function rowDerived(row: Form1ARow): RowDerived {
     height,
     bmi,
   });
+  // The printed class on the picture wins when the row has one; the
+  // measurements fill in anything the reader missed.
+  const bmiStatus = row.bmiStatus || measured.bmi;
+  const hfaStatus = row.hfaStatus || measured.hfa;
+  const classification =
+    row.classificationOfBeneficiary || classifyBeneficiary(row.gradeLevel, bmiStatus, hfaStatus);
   return {
     bmi,
     ageYears: age.years,
     ageMonths: age.months,
-    bmiStatus: measured.bmi,
-    hfaStatus: measured.hfa,
-    classification: classifyBeneficiary(row.gradeLevel, measured.bmi, measured.hfa),
+    bmiStatus,
+    hfaStatus,
+    classification,
   };
 }
 
