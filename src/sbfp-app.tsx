@@ -38,6 +38,7 @@ import AccountsPanel from "@/components/accounts-panel";
 import AuditLog from "@/components/audit-log";
 import SchoolYears from "@/components/school-years";
 import { ConfirmDialog, type ConfirmPalette } from "@/components/confirm-dialog";
+import { DateMDYInput } from "@/components/date-mdy-input";
 import { ViewStudentDialog } from "@/components/view-student-dialog";
 import { Form2Sheet } from "@/components/form2-sheet";
 import { ImportLearnersDialog } from "@/components/import-learners-dialog";
@@ -1241,6 +1242,8 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
         loaded.ageYears = age.years;
         loaded.ageMonths = age.months;
       }
+      // BMI is for 6 years old and above; leave it blank below that.
+      if ((parseInt(loaded.ageYears) || 0) < 6) loaded.bmi = "";
       // Only a male learner is locked to "No"; a female learner aged 10 or
       // below keeps whatever is stored until her age is edited again.
       if (mustNotBePregnant(loaded.sex)) loaded.pregnant = "No";
@@ -1328,25 +1331,31 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
       const sex = next.sex;
       const weight = key === "weight" ? val : f.weight;
       const height = key === "height" ? val : f.height;
-
-      // Only recalculate BMI number when weight or height changes
+      // BMI and the automatic WHO statuses start at age 6. Below 6, BMI stays
+      // blank and the statuses are chosen by hand or left blank.
+      const autoAge = (parseInt(ageY) || 0) >= 6;
       const measuresChanged = key === "weight" || key === "height";
-      if (measuresChanged) {
-        next.bmi = calcBMI(weight, height);
+      const datesChanged = key === "dateOfBirth" || key === "dateOfWeighing";
+
+      // Keep BMI in step with the measurements and dates; it is blank below 6.
+      if (measuresChanged || datesChanged) {
+        next.bmi = autoAge ? calcBMI(weight, height) : "";
       }
 
       // Auto-classify BMI only when measurements / age / sex change — NOT when editing HFA status.
       // The computed value (even an empty one) replaces the old status, so a
       // cleared weight can never leave a confident "Normal" behind.
-      const bmiInputsChanged = measuresChanged || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears";
+      const bmiInputsChanged = measuresChanged || datesChanged || key === "sex" || key === "ageYears";
       if (bmiInputsChanged && !manualStatus.current.bmi) {
-        next.bmiStatus = classifyBMI(next.bmi || calcBMI(weight, height), ageY, sex, next.ageMonths);
+        next.bmiStatus = autoAge
+          ? classifyBMI(calcBMI(weight, height), ageY, sex, next.ageMonths)
+          : "";
       }
 
       // Auto-classify HFA only when height / age / sex change — NOT when editing BMI status
-      const hfaInputsChanged = key === "height" || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears";
+      const hfaInputsChanged = key === "height" || datesChanged || key === "sex" || key === "ageYears";
       if (hfaInputsChanged && !manualStatus.current.hfa) {
-        next.hfaStatus = classifyHFA(height, ageY, sex, next.ageMonths);
+        next.hfaStatus = autoAge ? classifyHFA(height, ageY, sex, next.ageMonths) : "";
       }
 
       // Keep nutritionalStatus in sync with BMI status (an auto field, not a separate one)
@@ -1447,6 +1456,7 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
     if (!form.sex) return "Auto status needs the learner's sex — the WHO 2007 tables differ for boys and girls.";
     if (!form.dateOfBirth) return "Auto status needs the date of birth — the growth tables read the age in years and months.";
     if (ageYrs > 19) return `Age ${ageYrs} is above the WHO 2007 tables (ages 5–19), so set BMI and HFA status by hand.`;
+    if (ageYrs < 6) return "BMI is for 6 years old and above. For a learner below 6, choose the statuses by hand or leave them blank.";
     return null;
   })();
 
@@ -1559,10 +1569,10 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
             <input value={form.section} onChange={e=>set("section",e.target.value)} placeholder="e.g. Rizal" style={inp} className={cls} />
           </Field>
           <Field t={t} label="Date of Birth">
-            <input type="date" value={form.dateOfBirth} onChange={e=>set("dateOfBirth",e.target.value)} style={inp} className={cls} />
+            <DateMDYInput value={form.dateOfBirth} onChange={iso=>set("dateOfBirth",iso)} style={inp} className={cls} />
           </Field>
           <Field t={t} label="Date of Weighing">
-            <input type="date" value={form.dateOfWeighing} onChange={e=>set("dateOfWeighing",e.target.value)} style={inp} className={cls} />
+            <DateMDYInput value={form.dateOfWeighing} onChange={iso=>set("dateOfWeighing",iso)} style={inp} className={cls} />
           </Field>
           <Field t={t} label="School Year">
             <input value={form.sy} onChange={e=>set("sy",e.target.value)} style={inp} className={cls} />
@@ -1591,8 +1601,8 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
             <input type="number" step="0.1" min={1} max={250} required value={form.height} onChange={e=>set("height",e.target.value)} placeholder="e.g. 118.0" style={inp} className={cls} />
           </Field>
           <Field t={t} label={`BMI${ageYrs>=6?" (auto)":""}`}>
-            <input value={form.bmi} readOnly={ageYrs>=6} onChange={e=>ageYrs<6&&set("bmi",e.target.value)}
-              style={{ ...inpMono, color:form.bmi?t.accent:t.dim, opacity:form.bmi?1:0.5, cursor:ageYrs>=6?"default":"text" }} className={cls} placeholder="—" />
+            <input value={form.bmi} readOnly
+              style={{ ...inpMono, color:form.bmi?t.accent:t.dim, opacity:form.bmi?1:0.5, cursor:"default" }} className={cls} placeholder="—" />
           </Field>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

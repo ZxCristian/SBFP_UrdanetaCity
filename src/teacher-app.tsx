@@ -22,6 +22,7 @@ import {
   type ReactNode,
 } from "react";
 import { usePersistedState } from "@/lib/use-persisted-state";
+import { DateMDYInput } from "@/components/date-mdy-input";
 import {
   BMI_STATUSES,
   DEFAULT_PAGE_SIZE,
@@ -1324,15 +1325,23 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
       }
       const weight = key === "weight" ? value : f.weight;
       const height = key === "height" ? value : f.height;
+      // BMI and the automatic WHO statuses start at age 6. Below 6, BMI stays
+      // blank and the statuses are chosen by hand or left blank.
+      const autoAge = (parseInt(next.ageYears) || 0) >= 6;
       const measuresChanged = key === "weight" || key === "height";
-      if (measuresChanged) next.bmi = calcBMI(weight, height);
+      const datesChanged = key === "dateOfBirth" || key === "dateOfWeighing";
+      if (measuresChanged || datesChanged) {
+        next.bmi = autoAge ? calcBMI(weight, height) : "";
+      }
       // The computed value (even an empty one) replaces the old status, so a
       // cleared weight or an out-of-range age cannot leave a stale "Normal".
-      if ((measuresChanged || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears") && !manualStatus.current.bmi) {
-        next.bmiStatus = classifyBMI(next.bmi || calcBMI(weight, height), next.ageYears, next.sex, next.ageMonths);
+      if ((measuresChanged || datesChanged || key === "sex" || key === "ageYears") && !manualStatus.current.bmi) {
+        next.bmiStatus = autoAge
+          ? classifyBMI(calcBMI(weight, height), next.ageYears, next.sex, next.ageMonths)
+          : "";
       }
-      if ((key === "height" || key === "dateOfBirth" || key === "dateOfWeighing" || key === "sex" || key === "ageYears") && !manualStatus.current.hfa) {
-        next.hfaStatus = classifyHFA(height, next.ageYears, next.sex, next.ageMonths);
+      if ((key === "height" || datesChanged || key === "sex" || key === "ageYears") && !manualStatus.current.hfa) {
+        next.hfaStatus = autoAge ? classifyHFA(height, next.ageYears, next.sex, next.ageMonths) : "";
       }
       next.nutritionalStatus = next.bmiStatus;
       if (key !== "classificationOfBeneficiary") {
@@ -1407,6 +1416,7 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
     if (!form.sex) return "Auto status needs the learner's sex — the WHO 2007 tables differ for boys and girls.";
     if (!form.dateOfBirth) return "Auto status needs the date of birth — the growth tables read the age in years and months.";
     if (ageYears > 19) return `Age ${ageYears} is above the WHO 2007 tables (ages 5–19), so set BMI and HFA status by hand.`;
+    if (ageYears < 6) return "BMI is for 6 years old and above. For a learner below 6, choose the statuses by hand or leave them blank.";
     return null;
   })();
 
@@ -1492,10 +1502,10 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
             <input value={form.section} onChange={e => set("section", e.target.value)} placeholder="e.g. Rizal" style={control} />
           </Field>
           <Field text="Date of birth">
-            <input type="date" value={form.dateOfBirth} onChange={e => set("dateOfBirth", e.target.value)} style={control} />
+            <DateMDYInput value={form.dateOfBirth} onChange={iso => set("dateOfBirth", iso)} style={control} />
           </Field>
           <Field text="Date of weighing">
-            <input type="date" value={form.dateOfWeighing} onChange={e => set("dateOfWeighing", e.target.value)} style={control} />
+            <DateMDYInput value={form.dateOfWeighing} onChange={iso => set("dateOfWeighing", iso)} style={control} />
           </Field>
           <Field text="School year">
             <input value={form.sy} onChange={e => set("sy", e.target.value)} style={control} />
@@ -1522,10 +1532,9 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
           <Field text={`BMI${ageYears >= 6 ? " (auto)" : ""}`}>
             <input
               value={form.bmi}
-              readOnly={ageYears >= 6}
-              onChange={e => ageYears < 6 && set("bmi", e.target.value)}
+              readOnly
               placeholder="—"
-              style={{ ...control, fontFamily: mono, background: ageYears >= 6 ? C.surface2 : C.surface }}
+              style={{ ...control, fontFamily: mono, background: C.surface2 }}
             />
           </Field>
         </div>

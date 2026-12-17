@@ -5,7 +5,9 @@ import {
   classifyBeneficiary,
   classifyHFA,
   computeAge,
+  formatDateMDY,
   getGrades,
+  parseDateMDY,
   isSpedSchool,
   printedSchoolIdNumber,
   printedSchoolName,
@@ -164,5 +166,23 @@ describe("computeAge", () => {
 
   it("still uses today when no weighing date is given", () => {
     assert.deepEqual(computeAge(dobForAge(9)), { years: "9", months: "0" });
+  });
+});
+
+describe("MM/DD/YYYY date fields", () => {
+  it("reads typed MM/DD/YYYY dates as ISO dates", () => {
+    assert.equal(parseDateMDY("02/24/2021"), "2021-02-24");
+    assert.equal(parseDateMDY("2/4/2021"), "2021-02-04");
+  });
+
+  it("rejects DD/MM/YYYY and impossible dates", () => {
+    assert.equal(parseDateMDY("24/02/2021"), "");
+    assert.equal(parseDateMDY("02/30/2021"), "");
+    assert.equal(parseDateMDY("13/01/2021"), "");
+  });
+
+  it("formats ISO dates as MM/DD/YYYY and leaves a legacy stored value as-is", () => {
+    assert.equal(formatDateMDY("2021-02-24"), "02/24/2021");
+    assert.equal(formatDateMDY("24/02/2021"), "24/02/2021");
   });
 });

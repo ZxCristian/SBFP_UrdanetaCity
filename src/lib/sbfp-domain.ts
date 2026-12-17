@@ -427,6 +427,25 @@ export function formatDateMDY(iso: string): string {
   return `${m[2]}/${m[3]}/${m[1]}`;
 }
 
+/** Join a real calendar date into ISO (YYYY-MM-DD), or "" when it is not valid. */
+export function isoDate(year: number, month: number, day: number): string {
+  if (year < 1900 || year > 2200 || month < 1 || month > 12 || day < 1 || day > 31) return "";
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) return "";
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** Read an MM/DD/YYYY date typed by hand → ISO date (YYYY-MM-DD), or "" when invalid. */
+export function parseDateMDY(value: string): string {
+  const match = value.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!match) return "";
+  return isoDate(Number(match[3]), Number(match[1]), Number(match[2]));
+}
+
 /** Print a person's name in full capitals on the forms. */
 export function uppercasePersonName(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLocaleUpperCase("en-PH");

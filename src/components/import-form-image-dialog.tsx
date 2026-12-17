@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import type { TC } from "@/sbfp-app";
+import { DateMDYInput } from "@/components/date-mdy-input";
 import {
   BMI_STATUSES,
   HFA_STATUSES,
@@ -1193,24 +1194,18 @@ export function ImportFormImageDialog({
                           )}
                           {field(
                             "Date of birth",
-                            <input
-                              type="date"
+                            <DateMDYInput
                               value={row.dateOfBirth}
-                              onChange={(event) =>
-                                patchRow(row.key, { dateOfBirth: event.target.value })
-                              }
+                              onChange={(iso) => patchRow(row.key, { dateOfBirth: iso })}
                               style={inputStyle}
                               aria-label={`Row ${index + 1} date of birth`}
                             />,
                           )}
                           {field(
                             "Date of weighing",
-                            <input
-                              type="date"
+                            <DateMDYInput
                               value={row.dateOfWeighing}
-                              onChange={(event) =>
-                                patchRow(row.key, { dateOfWeighing: event.target.value })
-                              }
+                              onChange={(iso) => patchRow(row.key, { dateOfWeighing: iso })}
                               style={inputStyle}
                               aria-label={`Row ${index + 1} date of weighing`}
                             />,

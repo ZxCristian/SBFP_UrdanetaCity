@@ -211,6 +211,11 @@ describe("Form 1A image parser age", () => {
     assert.deepEqual([rowDerived(row).ageYears, rowDerived(row).ageMonths], ["7", "0"]);
   });
 
+  it("reads a legacy DD/MM/YYYY birth date when MM/DD/YYYY is impossible", () => {
+    const row = parseOne(sampleRow({ dob: "24/02/2021" }));
+    assert.equal(row.dateOfBirth, "2021-02-24");
+  });
+
   it("leaves age blank when a date is missing", () => {
     const row = parseOne(sampleRow());
     for (const missing of [{ dateOfWeighing: "" }, { dateOfBirth: "" }]) {

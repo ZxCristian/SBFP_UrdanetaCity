@@ -21,6 +21,7 @@ import {
   classifyHFA,
   computeAge,
   getGrades,
+  isoDate,
   mustNotBePregnant,
   type BMIStatus,
   type GradeLevel,
@@ -211,50 +212,43 @@ function detectPeriod(cells: ImportCell[][], headerIndex: number): Period | "" {
   return (value.charAt(0).toUpperCase() + value.slice(1)) as Period;
 }
 
-function makeIso(year: number, month: number, day: number): string {
-  if (year < 1900 || year > 2200 || month < 1 || month > 12 || day < 1 || day > 31) return "";
-  const check = new Date(Date.UTC(year, month - 1, day));
-  if (
-    check.getUTCFullYear() !== year ||
-    check.getUTCMonth() !== month - 1 ||
-    check.getUTCDate() !== day
-  ) return "";
-  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-}
-
 function excelSerialToIso(serial: number): string {
   if (!Number.isFinite(serial) || serial < 1 || serial > 2958465) return "";
   // Excel's day 1 is 1900-01-01; 25569 is the serial for 1970-01-01.
   const date = new Date(Math.round((Math.floor(serial) - 25569) * 86400000));
-  return makeIso(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+  return isoDate(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
 }
 
 /** Normalize the form's MM/DD/YYYY, ISO, Excel date cells and serials to ISO. */
 export function parseImportDate(value: ImportCell): string {
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) return "";
-    return makeIso(value.getFullYear(), value.getMonth() + 1, value.getDate());
+    return isoDate(value.getFullYear(), value.getMonth() + 1, value.getDate());
   }
   if (typeof value === "number") return excelSerialToIso(value);
 
   const text = cellText(value);
   if (BLANKISH.test(text)) return "";
   let match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D.*)?$/);
-  if (match) return makeIso(Number(match[1]), Number(match[2]), Number(match[3]));
+  if (match) return isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
   match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?:\D.*)?$/);
   if (match) {
     const year = Number(match[3]) < 100 ? 2000 + Number(match[3]) : Number(match[3]);
-    return makeIso(year, Number(match[1]), Number(match[2]));
+    const mdy = isoDate(year, Number(match[1]), Number(match[2]));
+    if (mdy) return mdy;
+    // Older sheets sometimes wrote DD/MM/YYYY. Read it only when MM/DD/YYYY
+    // is impossible (for example 24/02/2021), so new dates stay unambiguous.
+    return isoDate(year, Number(match[2]), Number(match[1]));
   }
   match = text.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
   if (match) {
     const month = MONTHS[match[1]!.toLowerCase()];
-    return month ? makeIso(Number(match[3]), month, Number(match[2])) : "";
+    return month ? isoDate(Number(match[3]), month, Number(match[2])) : "";
   }
   match = text.match(/^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/);
   if (match) {
     const month = MONTHS[match[2]!.toLowerCase()];
-    return month ? makeIso(Number(match[3]), month, Number(match[1])) : "";
+    return month ? isoDate(Number(match[3]), month, Number(match[1])) : "";
   }
   // A date column formatted as text can carry the raw Excel serial.
   if (/^\d{5,6}(?:\.\d+)?$/.test(text)) return excelSerialToIso(Number(text));
