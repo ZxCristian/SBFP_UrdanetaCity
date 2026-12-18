@@ -2,8 +2,10 @@
 // embedded logo images (DepEd left, OK sa DepEd right), matching the printed form.
 import { Workbook, type Worksheet, type Cell } from "exceljs";
 import {
+  BMI_STATUSES,
   FORM2_NOTE,
   FORM2_SECONDARY,
+  HFA_STATUSES,
   formatDateMDY,
   printedSchoolIdNumber,
   printedSchoolName,
@@ -13,6 +15,14 @@ import {
   type Student,
   type SummaryMatrixRow,
 } from "./sbfp-domain.ts";
+import {
+  NUTS_GRAND_TOTAL,
+  NUTS_SEARCH_GRADES,
+  combineNutsRows,
+  hasNutsCounts,
+  type NutsSchoolSummary,
+  type NutsStatRow,
+} from "./sbfp-nuts.ts";
 import { currentSchoolYear } from "./sbfp-years.ts";
 
 // ── Shared form types ──────────────────────────────────────────────────────────
@@ -636,6 +646,471 @@ export async function exportStudentsToExcel(
     const safePeriod = periodLabel.replace(/\s+/g, "_");
     a.href = url;
     a.download = `SBFP_Form_1A_${safeName}_${safePeriod}_SY${sy}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+}
+
+// ── All-schools NUTS STATS (.xlsx) export — with Search sheet ─────────────────
+// Mirrors the Division Office's "NUTS STATS ... With Search Function" workbook:
+// a Search sheet (school drop-down + live lookup), one stacked BMI & HFA table
+// per school for Primary beneficiaries, one SECONDARY BENEFICIARIES sheet, and
+// the DATABASE school list. Every figure comes from the stored/imported fields
+// exactly — a blank BMI/HFA status stays blank.
+
+export interface NutsWorkbookInput {
+  period: string;
+  sy: string;
+  schools: NutsSchoolSummary[];
+  /** School id to show first on the Search sheet; defaults to the first school. */
+  selectedSchool?: string;
+}
+
+interface NutsBlock {
+  title: string;
+  subtitle: string;
+  rows: NutsStatRow[];
+}
+
+const NUTS_LAST_COLUMN = 16; // A..P (N is the blank spacer column)
+const NUTS_BMI_COL = 3;
+const NUTS_BMI_TOTAL_COL = 8;
+const NUTS_HFA_COL = 9;
+const NUTS_HFA_TOTAL_COL = 13;
+const NUTS_4PS_COL = 15;
+const NUTS_REPEATERS_COL = 16;
+const NUTS_NOTE_FILL = "FFE7E6E6";
+const NUTS_GRAND_FILL = "FFF2F2F2";
+const NUTS_SEARCH_FILL = "FFFFF2CC";
+
+function nutsPageSetup() {
+  return {
+    paperSize: 9, // A4
+    orientation: "landscape" as const,
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    margins: { left: 0.25, right: 0.25, top: 0.35, bottom: 0.35, header: 0.2, footer: 0.2 },
+  };
+}
+
+function setNutsColumns(ws: Worksheet) {
+  const widths: [number, number][] = [
+    [1, 22], [2, 6],
+    [3, 12], [4, 9.5], [5, 9.5], [6, 9.5], [7, 9.5], [8, 8],
+    [9, 12], [10, 9.5], [11, 9.5], [12, 9.5], [13, 8],
+    [14, 2], [15, 8], [16, 11],
+  ];
+  for (const [col, width] of widths) ws.getColumn(col).width = width;
+}
+
+function addNutsSheet(workbook: Workbook, name: string): Worksheet {
+  const ws = workbook.addWorksheet(name, { pageSetup: nutsPageSetup() });
+  setNutsColumns(ws);
+  return ws;
+}
+
+function paintCell(cell: Cell, argb: string) {
+  cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb } };
+}
+
+function mergeNutsBox(ws: Worksheet, r1: number, c1: number, r2: number, c2: number) {
+  for (let r = r1; r <= r2; r++) {
+    for (let c = c1; c <= c2; c++) borderCell(ws.getCell(r, c));
+  }
+  if (r1 !== r2 || c1 !== c2) ws.mergeCells(r1, c1, r2, c2);
+}
+
+function styleNutsHeaderCell(cell: Cell) {
+  cell.font = { name: FONT, size: 9, bold: true };
+  paintCell(cell, HEADER_FILL);
+  cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+  borderCell(cell);
+}
+
+/** Three printed header rows: grade/sex, BMI & HFA groups, then status names. */
+function writeNutsHeader(ws: Worksheet, startRow: number): number {
+  const r = startRow;
+  ws.getRow(r).height = 30;
+  ws.getRow(r + 1).height = 20;
+  ws.getRow(r + 2).height = 16;
+
+  mergeNutsBox(ws, r, 1, r + 2, 1);
+  mergeNutsBox(ws, r, 2, r + 2, 2);
+  mergeNutsBox(ws, r, 3, r, 8);
+  mergeNutsBox(ws, r, 9, r, 13);
+  mergeNutsBox(ws, r, 14, r + 2, 14);
+  mergeNutsBox(ws, r, 15, r + 2, 15);
+  mergeNutsBox(ws, r, 16, r + 2, 16);
+
+  ws.getCell(r, 1).value = "Grade Levels";
+  ws.getCell(r, 2).value = "SEX";
+  ws.getCell(r, 3).value = "BODY MASS INDEX (BMI)";
+  ws.getCell(r, 9).value = "HEIGHT-FOR-AGE (HFA)";
+  ws.getCell(r, 15).value = "4P'S";
+  ws.getCell(r, 16).value = "REPEATERS";
+
+  for (let i = 0; i < BMI_STATUSES.length; i++) {
+    ws.getCell(r + 1, NUTS_BMI_COL + i).value = BMI_STATUSES[i];
+    ws.getCell(r + 2, NUTS_BMI_COL + i).value = "No.";
+  }
+  ws.getCell(r + 1, NUTS_BMI_TOTAL_COL).value = "TOTAL";
+  ws.getCell(r + 2, NUTS_BMI_TOTAL_COL).value = "TOTAL";
+
+  for (let i = 0; i < HFA_STATUSES.length; i++) {
+    ws.getCell(r + 1, NUTS_HFA_COL + i).value = HFA_STATUSES[i];
+    ws.getCell(r + 2, NUTS_HFA_COL + i).value = "No.";
+  }
+  ws.getCell(r + 1, NUTS_HFA_TOTAL_COL).value = "TOTAL";
+  ws.getCell(r + 2, NUTS_HFA_TOTAL_COL).value = "TOTAL";
+
+  for (let row = r; row <= r + 2; row++) {
+    for (let col = 1; col <= NUTS_LAST_COLUMN; col++) {
+      const cell = ws.getCell(row, col);
+      styleNutsHeaderCell(cell);
+      if (col === 14) paintCell(cell, "FFFFFFFF");
+    }
+  }
+  return r + 3;
+}
+
+/** Write one school block (title, period line, header, rows, one blank row). */
+function writeNutsBlock(ws: Worksheet, startRow: number, block: NutsBlock): number {
+  let row = startRow;
+  mergeNutsBox(ws, row, 1, row, NUTS_LAST_COLUMN);
+  const title = ws.getCell(row, 1);
+  title.value = block.title;
+  title.font = { name: FONT, size: 11, bold: true };
+  title.alignment = { horizontal: "center", vertical: "middle" };
+  ws.getRow(row).height = 20;
+  for (let c = 1; c <= NUTS_LAST_COLUMN; c++) paintCell(ws.getCell(row, c), NUTS_NOTE_FILL);
+  row++;
+
+  mergeNutsBox(ws, row, 1, row, NUTS_LAST_COLUMN);
+  const sub = ws.getCell(row, 1);
+  sub.value = block.subtitle;
+  sub.font = { name: FONT, size: 10, bold: true };
+  sub.alignment = { horizontal: "center", vertical: "middle" };
+  ws.getRow(row).height = 17;
+  row++;
+
+  const dataStart = writeNutsHeader(ws, row);
+  const end = writeNutsRows(ws, dataStart, block.rows);
+  return end + 1; // one blank row between school blocks
+}
+
+function writeNutsRows(ws: Worksheet, startRow: number, rows: NutsStatRow[]): number {
+  let row = startRow;
+  let i = 0;
+  while (i < rows.length) {
+    const grade = rows[i]!.grade;
+    let j = i;
+    while (j < rows.length && rows[j]!.grade === grade) j++;
+    const first = row;
+    const last = row + (j - i) - 1;
+    const isGrand = grade === NUTS_GRAND_TOTAL;
+
+    for (let r = first; r <= last; r++) borderCell(ws.getCell(r, 1));
+    if (last > first) ws.mergeCells(first, 1, last, 1);
+    const gradeCell = ws.getCell(first, 1);
+    gradeCell.value = grade;
+    gradeCell.font = { name: FONT, size: 10, bold: true };
+    gradeCell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+    borderCell(gradeCell);
+    if (isGrand) {
+      for (let r = first; r <= last; r++) paintCell(ws.getCell(r, 1), NUTS_GRAND_FILL);
+    }
+
+    for (let k = i; k < j; k++, row++) {
+      const data = rows[k]!;
+      const bold = isGrand || data.sex === "Total";
+      ws.getRow(row).height = 15;
+      const set = (col: number, value: string | number | null) => {
+        const cell = ws.getCell(row, col);
+        cell.value = value === 0 ? null : value;
+        cell.font = { name: FONT, size: 10, bold };
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+        borderCell(cell);
+        if (isGrand) paintCell(cell, NUTS_GRAND_FILL);
+      };
+      set(2, data.sex);
+      for (let b = 0; b < BMI_STATUSES.length; b++) set(NUTS_BMI_COL + b, data.bmi[b] ?? 0);
+      set(NUTS_BMI_TOTAL_COL, data.bmi.reduce((sum, n) => sum + n, 0));
+      for (let h = 0; h < HFA_STATUSES.length; h++) set(NUTS_HFA_COL + h, data.hfa[h] ?? 0);
+      set(NUTS_HFA_TOTAL_COL, data.hfa.reduce((sum, n) => sum + n, 0));
+      set(14, null);
+      set(NUTS_4PS_COL, data.fourPs);
+      set(NUTS_REPEATERS_COL, data.repeaters);
+    }
+    i = j;
+  }
+  return row;
+}
+
+function writeNutsBlocks(ws: Worksheet, blocks: NutsBlock[]) {
+  let row = 1;
+  for (const block of blocks) row = writeNutsBlock(ws, row, block);
+}
+
+/** Display label for every school; duplicate names get their level appended. */
+function nutsSchoolLabels(schools: NutsSchoolSummary[]): Array<{ summary: NutsSchoolSummary; label: string }> {
+  const sorted = [...schools].sort(
+    (a, b) =>
+      a.schoolName.localeCompare(b.schoolName, "en", { sensitivity: "base" }) ||
+      a.schoolType.localeCompare(b.schoolType) ||
+      a.schoolId.localeCompare(b.schoolId),
+  );
+  const uppers = sorted.map((summary) =>
+    summary.schoolName.trim().replace(/\s+/g, " ").toLocaleUpperCase("en-PH"),
+  );
+  const counts = new Map<string, number>();
+  for (const upper of uppers) counts.set(upper, (counts.get(upper) ?? 0) + 1);
+  return sorted.map((summary, index) => {
+    const upper = uppers[index]!;
+    const label = (counts.get(upper) ?? 0) > 1
+      ? `${upper} (${summary.schoolType.toLocaleUpperCase("en-PH")})`
+      : upper;
+    return { summary, label };
+  });
+}
+
+/** Build the all-schools NUTS STATS workbook (Search, BMI & HFA, Secondary, Database). */
+export async function buildNutsSummaryWorkbook(input: NutsWorkbookInput): Promise<ArrayBuffer> {
+  const workbook = new Workbook();
+  workbook.calcProperties.fullCalcOnLoad = true;
+  const entries = nutsSchoolLabels(input.schools);
+  if (entries.length === 0) {
+    const ws = addNutsSheet(workbook, "Search");
+    ws.getCell(1, 1).value = "No schools are on file.";
+    ws.getCell(1, 1).font = { name: FONT, size: 11, bold: true };
+    return (await workbook.xlsx.writeBuffer()) as unknown as ArrayBuffer;
+  }
+
+  const searchWs = addNutsSheet(workbook, "Search");
+  const bmiWs = addNutsSheet(workbook, "BMI & HFA");
+  const secondaryWs = addNutsSheet(workbook, "SECONDARY BENEFICIARIES");
+  const databaseWs = workbook.addWorksheet("DATABASE");
+  const lookupWs = workbook.addWorksheet("Lookup");
+  databaseWs.getColumn(1).width = 60;
+  lookupWs.state = "hidden";
+
+  const periodLabel = `${input.period}  SY ${input.sy}`;
+  const grandSubtitle = `SBFP ${input.period} SY ${input.sy}`;
+
+  // DATABASE — the school list that feeds the Search sheet's drop-down.
+  entries.forEach((entry, index) => {
+    const cell = databaseWs.getCell(index + 1, 1);
+    cell.value = entry.label;
+    cell.font = { name: FONT, size: 10 };
+  });
+
+  // Lookup — one flat row per school / grade / sex, used by the Search formulas.
+  const lookupHeader = [
+    "KEY",
+    ...BMI_STATUSES,
+    "BMI TOTAL",
+    ...HFA_STATUSES,
+    "HFA TOTAL",
+    "4P'S",
+    "REPEATERS",
+  ];
+  lookupHeader.forEach((label, index) => {
+    const cell = lookupWs.getCell(1, index + 1);
+    cell.value = label;
+    cell.font = { name: FONT, size: 9, bold: true };
+  });
+  let lookupRow = 2;
+  for (const entry of entries) {
+    for (const row of entry.summary.primary) {
+      const key = `${entry.label}|${row.grade}|${row.sex}`;
+      const values = [
+        ...BMI_STATUSES.map((_, index) => row.bmi[index] ?? 0),
+        row.bmi.reduce((sum, n) => sum + n, 0),
+        ...HFA_STATUSES.map((_, index) => row.hfa[index] ?? 0),
+        row.hfa.reduce((sum, n) => sum + n, 0),
+        row.fourPs,
+        row.repeaters,
+      ];
+      const keyCell = lookupWs.getCell(lookupRow, 1);
+      keyCell.value = key;
+      keyCell.font = { name: FONT, size: 9 };
+      values.forEach((value, index) => {
+        const cell = lookupWs.getCell(lookupRow, index + 2);
+        cell.value = value;
+        cell.font = { name: FONT, size: 9 };
+      });
+      lookupRow++;
+    }
+  }
+  const lookupLastRow = Math.max(1, lookupRow - 1);
+
+  // Search — school drop-down in E1, with formulas that follow the choice.
+  const selectedEntry =
+    entries.find(
+      (entry) =>
+        entry.summary.schoolId === input.selectedSchool ||
+        entry.label === input.selectedSchool?.trim().toUpperCase(),
+    ) ?? entries[0]!;
+  const selectedLabel = selectedEntry.label;
+
+  mergeNutsBox(searchWs, 1, 1, 1, 4);
+  searchWs.getCell(1, 1).value = "SEARCH SCHOOL";
+  searchWs.getCell(1, 1).font = { name: FONT, size: 11, bold: true };
+  searchWs.getCell(1, 1).alignment = { horizontal: "center", vertical: "middle" };
+  for (let c = 1; c <= 4; c++) {
+    borderCell(searchWs.getCell(1, c));
+    paintCell(searchWs.getCell(1, c), HEADER_FILL);
+  }
+  searchWs.getRow(1).height = 22;
+
+  mergeNutsBox(searchWs, 1, 5, 1, NUTS_LAST_COLUMN);
+  const searchCell = searchWs.getCell(1, 5);
+  searchCell.value = selectedLabel;
+  searchCell.font = { name: FONT, size: 11, bold: true };
+  searchCell.alignment = { horizontal: "center", vertical: "middle" };
+  for (let c = 5; c <= NUTS_LAST_COLUMN; c++) {
+    borderCell(searchWs.getCell(1, c));
+    paintCell(searchWs.getCell(1, c), NUTS_SEARCH_FILL);
+  }
+  searchCell.dataValidation = {
+    type: "list",
+    allowBlank: false,
+    formulae: [`DATABASE!$A$1:$A$${entries.length}`],
+    showErrorMessage: true,
+    errorStyle: "stop",
+    errorTitle: "Choose a school",
+    error: "Choose a school from the list in this cell.",
+  };
+
+  mergeNutsBox(searchWs, 2, 1, 2, NUTS_LAST_COLUMN);
+  const showingCell = searchWs.getCell(2, 1);
+  showingCell.value = {
+    formula: '="Showing: "&$E$1',
+    result: `Showing: ${selectedLabel}`,
+  };
+  showingCell.font = { name: FONT, size: 10, italic: true };
+  showingCell.alignment = { horizontal: "left", vertical: "middle" };
+
+  mergeNutsBox(searchWs, 4, 1, 4, NUTS_LAST_COLUMN);
+  const selectedTitle = searchWs.getCell(4, 1);
+  selectedTitle.value = { formula: "=$E$1", result: selectedLabel };
+  selectedTitle.font = { name: FONT, size: 11, bold: true };
+  selectedTitle.alignment = { horizontal: "center", vertical: "middle" };
+  for (let c = 1; c <= NUTS_LAST_COLUMN; c++) borderCell(searchWs.getCell(4, c));
+  searchWs.getRow(4).height = 20;
+
+  mergeNutsBox(searchWs, 5, 1, 5, NUTS_LAST_COLUMN);
+  const searchPeriod = searchWs.getCell(5, 1);
+  searchPeriod.value = periodLabel;
+  searchPeriod.font = { name: FONT, size: 10, bold: true };
+  searchPeriod.alignment = { horizontal: "center", vertical: "middle" };
+  for (let c = 1; c <= NUTS_LAST_COLUMN; c++) {
+    borderCell(searchWs.getCell(5, c));
+    paintCell(searchWs.getCell(5, c), NUTS_GRAND_FILL);
+  }
+  searchWs.getRow(5).height = 17;
+  searchWs.getRow(3).height = 6;
+  searchWs.getRow(6).height = 6;
+
+  const searchDataStart = writeNutsHeader(searchWs, 7);
+  const searchColumns: [number, number][] = [
+    [3, 2], [4, 3], [5, 4], [6, 5], [7, 6], [8, 7],
+    [9, 8], [10, 9], [11, 10], [12, 11], [13, 12],
+    [15, 13], [16, 14],
+  ];
+  const lookupRange = `Lookup!$A$2:$N$${lookupLastRow}`;
+  let searchRow = searchDataStart;
+  for (const grade of [...NUTS_SEARCH_GRADES, NUTS_GRAND_TOTAL]) {
+    const groupStart = searchRow;
+    const isGrand = grade === NUTS_GRAND_TOTAL;
+    for (let r = groupStart; r < groupStart + 3; r++) borderCell(searchWs.getCell(r, 1));
+    searchWs.mergeCells(groupStart, 1, groupStart + 2, 1);
+    const gradeCell = searchWs.getCell(groupStart, 1);
+    gradeCell.value = grade;
+    gradeCell.font = { name: FONT, size: 10, bold: true };
+    gradeCell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+    borderCell(gradeCell);
+    if (isGrand) {
+      for (let r = groupStart; r < groupStart + 3; r++) paintCell(searchWs.getCell(r, 1), NUTS_GRAND_FILL);
+    }
+
+    for (const sex of ["M", "F", "Total"] as const) {
+      const r = searchRow++;
+      const bold = isGrand || sex === "Total";
+      searchWs.getRow(r).height = 15;
+      const setCell = (col: number, value: string | null) => {
+        const cell = searchWs.getCell(r, col);
+        cell.value = value;
+        cell.font = { name: FONT, size: 10, bold };
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+        borderCell(cell);
+        if (isGrand) paintCell(cell, NUTS_GRAND_FILL);
+      };
+      setCell(2, sex);
+      setCell(14, null);
+
+      for (const [col, lookupCol] of searchColumns) {
+        const ref = `VLOOKUP($E$1&"|"&$A$${groupStart}&"|"&$B${r},${lookupRange},${lookupCol},FALSE)`;
+        const cell = searchWs.getCell(r, col);
+        cell.value = { formula: `IFERROR(IF(${ref}=0,"",${ref}),"")` };
+        cell.font = { name: FONT, size: 10, bold };
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+        borderCell(cell);
+        if (isGrand) paintCell(cell, NUTS_GRAND_FILL);
+      }
+    }
+  }
+
+  // BMI & HFA — every school's Primary beneficiaries, then the grand total block.
+  const primaryBlocks: NutsBlock[] = entries.map((entry) => ({
+    title: entry.label,
+    subtitle: periodLabel,
+    rows: entry.summary.primary,
+  }));
+  primaryBlocks.push({
+    title: "GRAND TOTAL OF PRIMARY BENEFICIARY",
+    subtitle: grandSubtitle,
+    rows: combineNutsRows(entries.map((entry) => entry.summary.primary)),
+  });
+  writeNutsBlocks(bmiWs, primaryBlocks);
+
+  // SECONDARY BENEFICIARIES — only schools with secondary learners on file.
+  const secondaryBlocks: NutsBlock[] = entries
+    .filter((entry) => hasNutsCounts(entry.summary.secondary))
+    .map((entry) => ({
+      title: entry.label,
+      subtitle: periodLabel,
+      rows: entry.summary.secondary,
+    }));
+  if (secondaryBlocks.length > 0) {
+    secondaryBlocks.push({
+      title: "GRAND TOTAL OF SECONDARY BENEFICIARY",
+      subtitle: grandSubtitle,
+      rows: combineNutsRows(entries.map((entry) => entry.summary.secondary)),
+    });
+    writeNutsBlocks(secondaryWs, secondaryBlocks);
+  } else {
+    const cell = secondaryWs.getCell(1, 1);
+    cell.value = "No secondary beneficiaries are on file for this period.";
+    cell.font = { name: FONT, size: 10, italic: true };
+  }
+
+  return (await workbook.xlsx.writeBuffer()) as unknown as ArrayBuffer;
+}
+
+/** Build and download the all-schools NUTS STATS workbook. */
+export async function exportAllSchoolsSummaryToExcel(input: NutsWorkbookInput) {
+  await singleFlight(async () => {
+    const buffer = await buildNutsSummaryWorkbook(input);
+    const blob = new Blob([buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `NUTS STATS (${input.period.toUpperCase()}) With Search Function.xlsx`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

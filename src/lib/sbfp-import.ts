@@ -15,10 +15,6 @@
 import {
   BMI_STATUSES,
   HFA_STATUSES,
-  calcBMI,
-  classifyBeneficiary,
-  classifyBMI,
-  classifyHFA,
   computeAge,
   getGrades,
   isoDate,
@@ -482,13 +478,13 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
     const ageYears = computedAge.years || sheetAge.years;
     const ageMonths = computedAge.years ? computedAge.months : sheetAge.months;
 
-    const bmi = calcBMI(weight, height);
-    const bmiStatus = normalizeBmiStatus(at(row, "bmiStatus")) ||
-      classifyBMI(bmi, ageYears, sex, ageMonths);
-    const hfaStatus = normalizeHfaStatus(at(row, "hfaStatus")) ||
-      classifyHFA(height, ageYears, sex, ageMonths);
-    const classification = normalizeClassification(at(row, "classification")) ||
-      classifyBeneficiary(grade, bmiStatus, hfaStatus);
+    // Keep exactly what the workbook holds: BMI, the two statuses and the
+    // beneficiary class come from its cells. A blank cell stays blank — it is
+    // never filled from the measurements or from the WHO tables.
+    const bmi = parseMeasure(at(row, "bmi"));
+    const bmiStatus = normalizeBmiStatus(at(row, "bmiStatus"));
+    const hfaStatus = normalizeHfaStatus(at(row, "hfaStatus"));
+    const classification = normalizeClassification(at(row, "classification"));
     const pregnant = mustNotBePregnant(sex) ? "No" : parseYesNo(at(row, "pregnant"));
 
     rows.push({

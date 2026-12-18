@@ -331,9 +331,9 @@ export function ImportLearnersDialog({
           >
             <strong style={{ color: t.text }}>Use the SBFP Form 1A workbook.</strong> Export it from
             Student Records or use any sheet with the same columns; the header can start on any row.
-            Import one period at a time. Age, BMI, nutritional status and beneficiary classification
-            are recalculated from the measurements. Invalid rows are skipped and listed below before
-            anything is saved.
+            Import one period at a time. BMI, BMI status, HFA status and beneficiary classification
+            are taken from the workbook; a blank cell stays blank. Invalid rows are skipped and
+            listed below before anything is saved.
           </div>
 
           <div

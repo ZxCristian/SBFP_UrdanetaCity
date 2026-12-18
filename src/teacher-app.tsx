@@ -1301,10 +1301,11 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
   }, [form.name, form.dateOfBirth]);
 
   /**
-   * Same rules as the district console's Data Entry: ages from the date of
-   * birth, BMI from weight and height, WHO 2007 BMI/HFA status and the
-   * primary/secondary beneficiary class all follow the measurements, and any of
-   * them can still be overridden by hand.
+   * Same rules as the district console's Data Entry: ages come from the two
+   * dates; from age 6, BMI from weight and height and the WHO 2007 BMI/HFA
+   * status follow the measurements. Below 6, BMI stays blank and the statuses
+   * are chosen by hand or left blank. Any status can still be overridden by
+   * hand.
    */
   const set = (key: keyof Omit<Student, "id">, value: string) => {
     setNameError(false);
@@ -1521,7 +1522,7 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
         </div>
       </Card>
 
-      <Card title="Measurements" subtitle="BMI and the WHO 2007 statuses are computed for you — override them if the school's own measurement says otherwise.">
+      <Card title="Measurements" subtitle="For learners 6 years old and above, BMI and the WHO 2007 statuses are computed for you — override them if the school's own measurement says otherwise.">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Field text="Weight (kg)">
             <input type="number" step="0.1" min={0.1} max={300} required value={form.weight} onChange={e => set("weight", e.target.value)} placeholder="e.g. 24.5" style={control} />

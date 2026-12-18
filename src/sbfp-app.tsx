@@ -1,4 +1,4 @@
-import { useState, useMemo, createContext, useContext, useEffect, useRef, Fragment, type CSSProperties, type ReactNode } from "react";
+import { useState, useMemo, createContext, useContext, useEffect, useRef, Fragment, type CSSProperties } from "react";
 // Type-only: erased at build time, so ExcelJS stays out of the initial bundle.
 import type { SummaryMatrixRow } from "@/lib/sbfp-domain";
 // What the schools sent up through the School Portal (`/`).
@@ -25,6 +25,7 @@ import {
 import { learnerProblem } from "@/lib/sbfp-validation";
 import {
   createSchoolEntry,
+  fetchNutsSchoolSummaries,
   fetchSchoolRecords,
   lookupPreviousBeneficiary,
   removeLearnerRecord,
@@ -356,12 +357,65 @@ function Sidebar({ view, setView, selectedSchool, setSelectedSchool, themeMode, 
   );
 }
 
+/** Export every school's BMI and HFA summary as one Excel workbook. */
+function ExportAllSchoolsSummaryButton({ period, selectedSchool, t }: {
+  period: Period; selectedSchool?: string; t: TC;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const payload = await fetchNutsSchoolSummaries({ data: { period } });
+      const { exportAllSchoolsSummaryToExcel } = await import("@/lib/sbfp-export");
+      await exportAllSchoolsSummaryToExcel({
+        period: payload.period,
+        sy: payload.sy,
+        schools: payload.schools,
+        selectedSchool,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The all-schools summary could not be exported.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <button
+        type="button"
+        onClick={() => void run()}
+        disabled={busy}
+        title="Export every school's BMI and HFA summary (Excel)"
+        className="px-3 py-1.5 text-xs font-semibold rounded-sm border transition-colors"
+        style={{
+          background: busy ? t.surface2 : t.surface,
+          color: busy ? t.faint : t.accent,
+          borderColor: busy ? t.border : t.accent + "60",
+          cursor: busy ? "wait" : "pointer",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {busy ? "Building workbook…" : "↓ Export all schools summary"}
+      </button>
+      {error && (
+        <p role="alert" className="text-[10px] text-right" style={{ color: t.danger, maxWidth: 280 }}>
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ── District Dashboard ────────────────────────────────────────────────────────
 function DistrictDashboard({ summary, schools, feedbacks, activeSy, onOpenFeedbacks }: {
   summary:DivisionSummary | null; schools:School[]; feedbacks:SchoolFeedback[]; activeSy:string; onOpenFeedbacks:()=>void;
 }) {
   const t = useT();
   const [tab, setTab] = useState<"All"|"Elementary"|"High School">("All");
+  const [exportPeriod, setExportPeriod] = useState<Period>("Baseline");
   const slice = !summary
     ? null
     : tab === "Elementary"
@@ -404,13 +458,25 @@ function DistrictDashboard({ summary, schools, feedbacks, activeSy, onOpenFeedba
           <h1 className="text-lg font-semibold" style={{ color:t.text }}>District Dashboard</h1>
           <p className="text-xs mt-0.5" style={{ color:t.dim }}>All Schools · SY {formatSchoolYear(activeSy)}</p>
         </div>
-        <div className="flex gap-1.5">
-          {(["All","Elementary","High School"] as const).map(tb => (
-            <button key={tb} onClick={() => setTab(tb)} className="px-3 py-1.5 text-xs rounded-sm cursor-pointer border transition-colors"
-              style={tab===tb ? { background:t.accentBg, color:t.accent, borderColor:t.accent+"40" } : { background:t.surface, color:t.dim, borderColor:t.border }}>
-              {tb}
-            </button>
-          ))}
+        <div className="flex flex-col items-end gap-2">
+          <div className="flex gap-1.5">
+            {(["All","Elementary","High School"] as const).map(tb => (
+              <button key={tb} onClick={() => setTab(tb)} className="px-3 py-1.5 text-xs rounded-sm cursor-pointer border transition-colors"
+                style={tab===tb ? { background:t.accentBg, color:t.accent, borderColor:t.accent+"40" } : { background:t.surface, color:t.dim, borderColor:t.border }}>
+                {tb}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            <span className="text-[9px] tracking-widest uppercase" style={{ color: t.dim }}>All schools summary</span>
+            {PERIODS.map(p => (
+              <button key={p} onClick={() => setExportPeriod(p)} className="px-2.5 py-1 text-[11px] rounded-sm cursor-pointer border transition-colors"
+                style={exportPeriod===p ? { background:t.period[p]+"20", color:t.period[p], borderColor:t.period[p]+"40" } : { background:t.surface, color:t.dim, borderColor:t.border }}>
+                {p}
+              </button>
+            ))}
+            <ExportAllSchoolsSummaryButton period={exportPeriod} t={t} />
+          </div>
         </div>
       </div>
 
@@ -2415,13 +2481,14 @@ function SummaryTable({ students, school, activeSy }: { students:Student[]; scho
               ))}
             </div>
           )}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
             {PERIODS.map(p => (
               <button key={p} onClick={() => setPeriod(p)} className="px-3 py-1.5 text-xs rounded-sm cursor-pointer border"
                 style={period===p ? { background:t.period[p]+"20", color:t.period[p], borderColor:t.period[p]+"40" } : { background:t.surface, color:t.dim, borderColor:t.border }}>
                 {p}
               </button>
             ))}
+            <ExportAllSchoolsSummaryButton period={period} selectedSchool={school.id} t={t} />
             <button
               title="SBFP Form 2 — Summary of Beneficiaries & Start of Feeding"
               onClick={async () => {
@@ -2702,7 +2769,7 @@ export default function App() {
     const found = schools.find(s => s.id === savedSchoolId);
     if (found) setSelectedSchool(found);
     else setView("district");
-  }, [schoolRestored, savedSchoolId, schools, teacherData.hydrated]);
+  }, [schoolRestored, savedSchoolId, schools, teacherData.hydrated, setView]);
   // Remember the school this console has open, so the next reload returns to it.
   useEffect(() => {
     if (!schoolRestored) return;

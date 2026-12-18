@@ -236,6 +236,29 @@ export const fetchSchoolRecords = createServerFn({ method: "POST" })
     return getSchoolRecords(sql, schoolId);
   });
 
+export interface NutsSchoolSummariesInput {
+  period?: string;
+}
+
+/**
+ * Every school's NUTS STATS summary for one period — the Division Office's
+ * "Export all schools summary" workbook. Aggregated on the server so the
+ * browser only receives the counts, never tens of thousands of learner rows.
+ */
+export const fetchNutsSchoolSummaries = createServerFn({ method: "POST" })
+  .validator((input: NutsSchoolSummariesInput) => input)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    const { sql } = await requireAdmin(
+      await sessionEmail(context),
+      "Only the Division Office account can export all schools' summary tables.",
+    );
+    const period =
+      data?.period === "Midline" || data?.period === "Endline" ? data.period : "Baseline";
+    const { getNutsSchoolSummaries } = await import("./sbfp-stats");
+    return getNutsSchoolSummaries(sql, period);
+  });
+
 export interface PreviousBeneficiaryInput {
   /** The Division Office may name a school; a teacher's own school is used. */
   schoolId?: string;

@@ -9,7 +9,9 @@
  * only when the Division Office opens that school.
  */
 import type { Sql } from "./db.ts";
-import { currentSchoolYear } from "./sbfp-years.ts";
+import { listSchools } from "./sbfp-schools.ts";
+import { buildNutsSchoolSummaries, type NutsSchoolSummary } from "./sbfp-nuts.ts";
+import { currentSchoolYear, getActiveSchoolYear } from "./sbfp-years.ts";
 import {
   BMI_STATUSES,
   HFA_STATUSES,
@@ -280,4 +282,53 @@ export async function divisionSummary(sql: Sql): Promise<DivisionSummary> {
     elementaryLearners: slices.Elementary.learners,
     highSchoolLearners: slices["High School"].learners,
   };
+}
+
+// ── All-schools NUTS STATS summary (Division Office export) ──────────────────
+/**
+ * One compact summary per school for the active school year and one feeding
+ * period. The rows are aggregated here, so the Division Office can export all
+ * 58 schools without downloading every learner record to the browser.
+ *
+ * The counts use the stored/imported fields exactly: no WHO reclassification
+ * and no measurement fallback. Blank BMI/HFA statuses stay blank.
+ */
+export async function getNutsSchoolSummaries(
+  sql: Sql,
+  period: Period,
+): Promise<{ sy: string; period: Period; schools: NutsSchoolSummary[] }> {
+  const sy = await getActiveSchoolYear(sql);
+  const [schools, recordRows] = await Promise.all([
+    listSchools(sql),
+    sql.query<{
+      school_id: string;
+      grade_level: string | null;
+      sex: string | null;
+      bmi_status: string | null;
+      hfa_status: string | null;
+      classification_of_beneficiary: string | null;
+      four_ps: string | null;
+      sbfp_previous_years: string | null;
+    }>(
+      `select school_id, grade_level, sex, bmi_status, hfa_status,
+              classification_of_beneficiary, four_ps, sbfp_previous_years
+       from sbfp_records
+       where deleted_at is null and sy = $1 and period = $2`,
+      [sy, period],
+    ),
+  ]);
+  const summaries = buildNutsSchoolSummaries(
+    schools.map((school) => ({ id: school.id, name: school.name, type: school.type })),
+    recordRows.map((row) => ({
+      schoolId: row.school_id,
+      gradeLevel: row.grade_level ?? "",
+      sex: row.sex ?? "",
+      bmiStatus: row.bmi_status ?? "",
+      hfaStatus: row.hfa_status ?? "",
+      classificationOfBeneficiary: row.classification_of_beneficiary ?? "",
+      fourPs: row.four_ps ?? "",
+      sbfpPreviousYears: row.sbfp_previous_years ?? "",
+    })),
+  );
+  return { sy, period, schools: summaries };
 }
