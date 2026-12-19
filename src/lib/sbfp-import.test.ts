@@ -121,4 +121,73 @@ describe("parseSbfpImport — imported Excel values", () => {
     assert.equal(student.hfaStatus, "");
     assert.equal(student.classificationOfBeneficiary, "Secondary");
   });
+
+  it("treats placeholders such as a dash or N/A as a blank status cell", () => {
+    const parsed = parseSbfpImport(
+      grid([validRow({ 10: "—", 11: "N/A", 12: "-" })]),
+      school,
+    );
+    assert.equal(parsed.issues.length, 0);
+    const student = parsed.rows[0]!.student;
+    assert.equal(student.bmiStatus, "");
+    assert.equal(student.hfaStatus, "");
+    assert.equal(student.classificationOfBeneficiary, "");
+  });
+
+  it("reports unknown BMI, HFA and classification text instead of blanking it", () => {
+    const cases: [Partial<Record<number, ImportCell>>, RegExp, string][] = [
+      [{ 10: "Severly Wasted" }, /BMI-A status/, "Severly Wasted"],
+      [{ 11: "Stuned" }, /HFA status/, "Stuned"],
+      [{ 12: "Primry" }, /Classification/, "Primry"],
+      [{ 10: "Wastedd" }, /BMI-A status/, "Wastedd"],
+      [{ 12: "Primarily" }, /Classification/, "Primarily"],
+    ];
+    for (const [overrides, pattern, raw] of cases) {
+      const parsed = parseSbfpImport(grid([validRow(overrides)]), school);
+      assert.equal(parsed.rows.length, 0);
+      assert.equal(parsed.issues.length, 1);
+      assert.match(parsed.issues[0]!.message, pattern);
+      assert.ok(parsed.issues[0]!.message.includes(raw));
+    }
+  });
+
+  it("accepts known status names followed by a code or note", () => {
+    const parsed = parseSbfpImport(
+      grid([validRow({ 10: "Severely Wasted (SW)", 11: "Normal (N)", 12: "Primary beneficiary" })]),
+      school,
+    );
+    assert.equal(parsed.issues.length, 0);
+    const student = parsed.rows[0]!.student;
+    assert.equal(student.bmiStatus, "Severely Wasted");
+    assert.equal(student.hfaStatus, "Normal");
+    assert.equal(student.classificationOfBeneficiary, "Primary");
+  });
+
+  it("keeps the section printed after the grade in Grade / Section", () => {
+    const cases: [string, string, string][] = [
+      ["Grade 2 / Rizal", "Grade 2", "Rizal"],
+      ["Grade 3 - Sampaguita", "Grade 3", "Sampaguita"],
+      ["Kinder / Section Rose", "Kinder", "Rose"],
+      ["Grade 4 / Acacia", "Grade 4", "Acacia"],
+    ];
+    for (const [raw, grade, section] of cases) {
+      const parsed = parseSbfpImport(grid([validRow({ 3: raw })]), school);
+      assert.equal(parsed.issues.length, 0);
+      const student = parsed.rows[0]!.student;
+      assert.equal(student.gradeLevel, grade);
+      assert.equal(student.section, section);
+    }
+  });
+
+  it("reads a separate Section column when the workbook has one", () => {
+    const header: ImportCell[] = [...HEADER, "Section"];
+    const row: ImportCell[] = [...validRow({ 3: "Grade 2" }), "Rizal"];
+    const parsed = parseSbfpImport(
+      { sheetName: "Learners", cells: [header, [], row] },
+      school,
+    );
+    assert.equal(parsed.issues.length, 0);
+    assert.equal(parsed.rows[0]!.student.gradeLevel, "Grade 2");
+    assert.equal(parsed.rows[0]!.student.section, "Rizal");
+  });
 });

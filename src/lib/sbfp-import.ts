@@ -62,6 +62,16 @@ export interface SbfpImportResult {
   issues: SbfpImportIssue[];
 }
 
+/** What one checked import wrote, shown in the notice after saving. */
+export interface SbfpImportSummary {
+  invalid: number;
+  duplicates: number;
+  fileName: string;
+  added?: number;
+  updated?: number;
+  unchanged?: number;
+}
+
 /** Thrown when the workbook does not contain a Form 1A-style learner table. */
 export class SbfpImportFormatError extends Error {
   constructor(message: string) {
@@ -74,6 +84,7 @@ type Field =
   | "name"
   | "sex"
   | "grade"
+  | "section"
   | "dateOfBirth"
   | "dateOfWeighing"
   | "age"
@@ -126,6 +137,7 @@ function fieldForHeader(label: string): Field | null {
     !/principal|school|focal|teacher|adviser/.test(label)
   ) return "name";
   if (/(?:^|\s)(?:sex|gender)(?:\s|$)/.test(label)) return "sex";
+  if (/^(?:section\b|sec\.?(?=\s|$))/.test(label)) return "section";
   if (/^grade\b|grade level|grade and section/.test(label)) return "grade";
   if (/date of birth|birth\s*date|birthday/.test(label)) return "dateOfBirth";
   if (/date of weighing|weighing date|date weighed/.test(label)) return "dateOfWeighing";
@@ -319,32 +331,80 @@ function parseAge(value: ImportCell): { years: string; months: string } {
   return { years: String(years), months: String(months) };
 }
 
-function normalizeBmiStatus(value: ImportCell): BMIStatus {
+interface ParsedStatus<T extends string> {
+  value: T;
+  /** True when the cell has text that is not a known status/code. */
+  unknown: boolean;
+}
+
+/** True when `text` starts with `word` as a whole word (“Wasted (W)”, not “Wastedd”). */
+function startsWithWord(text: string, word: string): boolean {
+  const label = word.toLowerCase();
+  if (!text.startsWith(label)) return false;
+  const next = text.charAt(label.length);
+  return !next || !/[a-z0-9]/.test(next);
+}
+
+function parseBmiStatus(value: ImportCell): ParsedStatus<BMIStatus> {
   const text = normalized(value);
-  if (!text) return "";
-  const full = BMI_STATUSES.find((status) => text === status.toLowerCase() || text.startsWith(status.toLowerCase()));
-  if (full) return full;
+  if (!text || BLANKISH.test(text)) return { value: "", unknown: false };
+  const full = BMI_STATUSES.find((status) => startsWithWord(text, status));
+  if (full) return { value: full, unknown: false };
   const short: Record<string, BMIStatus> = {
     sw: "Severely Wasted", w: "Wasted", n: "Normal", ow: "Overweight", o: "Obese",
   };
-  return short[text] ?? "";
+  const mapped = short[text];
+  return mapped ? { value: mapped, unknown: false } : { value: "", unknown: true };
 }
 
-function normalizeHfaStatus(value: ImportCell): HFAStatus {
+function parseHfaStatus(value: ImportCell): ParsedStatus<HFAStatus> {
   const text = normalized(value);
-  if (!text) return "";
-  const full = HFA_STATUSES.find((status) => text === status.toLowerCase() || text.startsWith(status.toLowerCase()));
-  if (full) return full;
+  if (!text || BLANKISH.test(text)) return { value: "", unknown: false };
+  const full = HFA_STATUSES.find((status) => startsWithWord(text, status));
+  if (full) return { value: full, unknown: false };
   const short: Record<string, HFAStatus> = {
     ss: "Severely Stunted", s: "Stunted", n: "Normal", t: "Tall",
   };
-  return short[text] ?? "";
+  const mapped = short[text];
+  return mapped ? { value: mapped, unknown: false } : { value: "", unknown: true };
 }
 
-function normalizeClassification(value: ImportCell): "Primary" | "Secondary" | "" {
+function parseClassification(value: ImportCell): ParsedStatus<"Primary" | "Secondary" | ""> {
   const text = normalized(value);
-  if (text.startsWith("primary")) return "Primary";
-  if (text.startsWith("secondary")) return "Secondary";
+  if (!text || BLANKISH.test(text)) return { value: "", unknown: false };
+  if (startsWithWord(text, "primary")) return { value: "Primary", unknown: false };
+  if (startsWithWord(text, "secondary")) return { value: "Secondary", unknown: false };
+  return { value: "", unknown: true };
+}
+
+/** Strip leading/trailing separators and a printed "Section" label. */
+function cleanSection(value: ImportCell): string {
+  let text = cellText(value);
+  for (let pass = 0; pass < 2; pass++) {
+    text = text
+      .replace(/^[\s–—/:|.,-]+/, "")
+      .replace(/^(?:section|sec\.?)\s*[–—/:|.,-]?\s*/i, "")
+      .trim();
+  }
+  return text.replace(/[\s–—/:|.,-]+$/g, "").replace(/\s+/g, " ").slice(0, 40);
+}
+
+/** Read the section printed after the grade in a "Grade / Section" cell. */
+function sectionFromGradeCell(value: ImportCell): string {
+  const text = cellText(value);
+  if (!text) return "";
+  const gradePatterns: RegExp[] = [
+    /^\s*SPED\s+Grade\s*\d{1,2}\b/i,
+    /^\s*SPED\s+K(?:inder(?:garten)?)?\b/i,
+    /^\s*Grade\s*\d{1,2}\b/i,
+    /^\s*G\.?\s*\d{1,2}\b/i,
+    /^\s*K(?:inder(?:garten)?)?\b/i,
+    /^\s*\d{1,2}\b/,
+  ];
+  for (const pattern of gradePatterns) {
+    const match = text.match(pattern);
+    if (match) return cleanSection(text.slice(match[0].length));
+  }
   return "";
 }
 
@@ -400,7 +460,7 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
     return column === undefined ? null : row[column] ?? null;
   };
   const dataFields: Field[] = [
-    "sex", "grade", "dateOfBirth", "dateOfWeighing", "age",
+    "sex", "grade", "section", "dateOfBirth", "dateOfWeighing", "age",
     "weight", "height", "bmi", "bmiStatus", "hfaStatus",
     "classification", "pregnant", "youngChildren", "dewormed",
     "milkConsent", "fourPs", "previousYears",
@@ -434,6 +494,9 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
       continue;
     }
     if (/^name$/i.test(name)) continue;
+    // The signature block below the table is not a learner row. Stop here even
+    // when the table has no learner rows yet (a blank template).
+    if (/^(?:approved|prepared|noted|checked|recommending approval|submitted|attested) by\b/i.test(name)) break;
     started = true;
 
     const rowNumber = r + 1;
@@ -466,6 +529,24 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
     const problem = learnerProblem({ name, period: "Baseline", weight, height });
     if (problem) errors.push(problem);
 
+    // A status or classification cell that has text must say something we know.
+    // A typo is a row problem, not a silent blank.
+    const rawBmiStatus = at(row, "bmiStatus");
+    const rawHfaStatus = at(row, "hfaStatus");
+    const rawClassification = at(row, "classification");
+    const bmiStatusCell = parseBmiStatus(rawBmiStatus);
+    const hfaStatusCell = parseHfaStatus(rawHfaStatus);
+    const classificationCell = parseClassification(rawClassification);
+    if (bmiStatusCell.unknown) {
+      errors.push(`BMI-A status “${cellText(rawBmiStatus)}” is not recognised. Check the spelling, or leave the cell blank.`);
+    }
+    if (hfaStatusCell.unknown) {
+      errors.push(`HFA status “${cellText(rawHfaStatus)}” is not recognised. Check the spelling, or leave the cell blank.`);
+    }
+    if (classificationCell.unknown) {
+      errors.push(`Classification “${cellText(rawClassification)}” is not recognised. Use Primary or Secondary, or leave the cell blank.`);
+    }
+
     if (errors.length > 0) {
       issues.push({ rowNumber, name, message: errors.join(" ") });
       continue;
@@ -482,9 +563,10 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
     // beneficiary class come from its cells. A blank cell stays blank — it is
     // never filled from the measurements or from the WHO tables.
     const bmi = parseMeasure(at(row, "bmi"));
-    const bmiStatus = normalizeBmiStatus(at(row, "bmiStatus"));
-    const hfaStatus = normalizeHfaStatus(at(row, "hfaStatus"));
-    const classification = normalizeClassification(at(row, "classification"));
+    const bmiStatus = bmiStatusCell.value;
+    const hfaStatus = hfaStatusCell.value;
+    const classification = classificationCell.value;
+    const section = cleanSection(at(row, "section")) || sectionFromGradeCell(at(row, "grade"));
     const pregnant = mustNotBePregnant(sex) ? "No" : parseYesNo(at(row, "pregnant"));
 
     rows.push({
@@ -493,9 +575,7 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
         name,
         sex,
         gradeLevel: grade,
-        // The workbook's Grade / Section cell is read for its grade; the
-        // section is not split out of it on import.
-        section: "",
+        section,
         dateOfBirth,
         dateOfWeighing,
         ageYears,

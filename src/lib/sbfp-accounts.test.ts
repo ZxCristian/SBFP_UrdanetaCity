@@ -643,6 +643,39 @@ describe("learner encoding rules", () => {
   });
 });
 
+describe("editing a learner record", () => {
+  let fresh: PGlite;
+  let db: Sql;
+
+  before(async () => {
+    fresh = await emptyDb();
+    db = toSql(fresh);
+  });
+
+  after(async () => {
+    await fresh.close();
+  });
+
+  it("updates the same row in place and never adds a duplicate", async () => {
+    await upsertRecord(db, SCHOOL_A, record("edit_one", "Original Learner"));
+    await upsertRecord(
+      db,
+      SCHOOL_A,
+      record("edit_one", "Edited Learner", { section: "Rizal", weight: "25.1", bmiStatus: "Wasted" }),
+    );
+
+    const rows = await db.query<{ id: string; name: string; section: string; weight: string; bmi_status: string }>(
+      "select id, name, section, weight, bmi_status from sbfp_records where name in ('Original Learner', 'Edited Learner')",
+    );
+    assert.equal(rows.length, 1, "editing keeps one row");
+    assert.equal(rows[0].id, "edit_one");
+    assert.equal(rows[0].name, "Edited Learner");
+    assert.equal(rows[0].section, "Rizal");
+    assert.equal(rows[0].weight, "25.1");
+    assert.equal(rows[0].bmi_status, "Wasted");
+  });
+});
+
 describe("learner section", () => {
   let fresh: PGlite;
   let db: Sql;

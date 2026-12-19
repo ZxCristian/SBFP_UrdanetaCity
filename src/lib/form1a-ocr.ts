@@ -12,8 +12,6 @@
  */
 import {
   calcBMI,
-  classifyBeneficiary,
-  classifyFromMeasurements,
   computeAge,
   getGrades,
   mustNotBePregnant,
@@ -837,7 +835,11 @@ export interface RowDerived {
   classification: "Primary" | "Secondary" | "";
 }
 
-/** What the measurements on this draft row work out to, as the review shows. */
+/**
+ * The BMI and age worked out from the draft row's measurements and dates.
+ * The printed BMI-A, HFA and classification are kept exactly as read: a blank
+ * stays blank, never guessed from measurements or the WHO tables.
+ */
 export function rowDerived(row: Form1ARow): RowDerived {
   const weight = row.weight.trim();
   const height = row.height.trim();
@@ -847,29 +849,13 @@ export function rowDerived(row: Form1ARow): RowDerived {
     row.dateOfBirth && row.dateOfWeighing
       ? computeAge(row.dateOfBirth, row.dateOfWeighing)
       : { years: "", months: "" };
-  const measured = classifyFromMeasurements({
-    sex: row.sex,
-    ageYears: age.years,
-    ageMonths: age.months,
-    dateOfBirth: row.dateOfBirth,
-    dateOfWeighing: row.dateOfWeighing,
-    weight,
-    height,
-    bmi,
-  });
-  // The printed class on the picture wins when the row has one; the
-  // measurements fill in anything the reader missed.
-  const bmiStatus = row.bmiStatus || measured.bmi;
-  const hfaStatus = row.hfaStatus || measured.hfa;
-  const classification =
-    row.classificationOfBeneficiary || classifyBeneficiary(row.gradeLevel, bmiStatus, hfaStatus);
   return {
     bmi,
     ageYears: age.years,
     ageMonths: age.months,
-    bmiStatus,
-    hfaStatus,
-    classification,
+    bmiStatus: row.bmiStatus,
+    hfaStatus: row.hfaStatus,
+    classification: row.classificationOfBeneficiary,
   };
 }
 

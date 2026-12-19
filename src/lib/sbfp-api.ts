@@ -238,6 +238,7 @@ export const fetchSchoolRecords = createServerFn({ method: "POST" })
 
 export interface NutsSchoolSummariesInput {
   period?: string;
+  schoolType?: string;
 }
 
 /**
@@ -255,8 +256,12 @@ export const fetchNutsSchoolSummaries = createServerFn({ method: "POST" })
     );
     const period =
       data?.period === "Midline" || data?.period === "Endline" ? data.period : "Baseline";
+    const schoolType =
+      data?.schoolType === "Elementary" || data?.schoolType === "High School"
+        ? data.schoolType
+        : undefined;
     const { getNutsSchoolSummaries } = await import("./sbfp-stats");
-    return getNutsSchoolSummaries(sql, period);
+    return getNutsSchoolSummaries(sql, period, schoolType);
   });
 
 export interface PreviousBeneficiaryInput {

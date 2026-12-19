@@ -30,7 +30,7 @@ import {
   type Student,
   type YesNo,
 } from "@/lib/sbfp-domain";
-import { learnerImportKey } from "@/lib/sbfp-import";
+import { learnerImportKey, type SbfpImportSummary } from "@/lib/sbfp-import";
 import {
   blankForm1ARow,
   parseForm1AFromOcr,
@@ -65,7 +65,7 @@ export interface ImportFormImageDialogProps {
   onImported: (
     rows: Student[],
     period: Period,
-    summary: { invalid: number; duplicates: number; fileName: string },
+    summary: SbfpImportSummary,
   ) => Promise<void> | void;
 }
 
@@ -516,6 +516,9 @@ export function ImportFormImageDialog({
       await onImported(records, period, {
         invalid: analysis.invalid,
         duplicates: analysis.duplicates,
+        added: records.length,
+        updated: 0,
+        unchanged: 0,
         fileName: importSource,
       });
     } catch (err) {
@@ -565,7 +568,7 @@ export function ImportFormImageDialog({
     </label>
   );
 
-  /** A prefilled status select with an Auto choice for the worked-out value. */
+  /** A status select matching the picture. A blank choice stays blank. */
   const statusField = (
     label: string,
     value: string,
@@ -581,7 +584,7 @@ export function ImportFormImageDialog({
         style={selectStyle}
         aria-label={ariaLabel}
       >
-        <option value="">Auto</option>
+        <option value="">— Leave blank —</option>
         {options.map((option) => (
           <option key={option} value={option}>
             {option}
@@ -737,7 +740,8 @@ export function ImportFormImageDialog({
             You can choose more than one picture — for example, page 1 and page 2. For each picture,
             turn it until the text reads left to right. Rows from all pictures join one review list. The
             text is read on this device. Every row is a draft you can change or remove, and the reader
-            can miss a row — check the rows against the pictures before you import.
+            can miss a row — check the rows against the pictures before you import. BMI, BMI status,
+            HFA status and classification are kept from the picture; a blank cell stays blank.
           </div>
 
           <div
@@ -1281,11 +1285,11 @@ export function ImportFormImageDialog({
                           className="px-3 pb-2.5 text-[10px]"
                           style={{ color: t.dim, lineHeight: 1.55 }}
                         >
-                          Worked out: BMI {derived.bmi || "—"}
+                          Worked out from weight, height and dates: BMI {derived.bmi || "—"}
                           {derived.ageYears
                             ? ` · Age ${derived.ageYears} yrs ${derived.ageMonths || "0"} mos`
                             : ""}{" "}
-                          · Check BMI-A, HFA and Classification against the picture.
+                          · BMI-A, HFA and Classification stay as shown; blank stays blank. Check them against the picture.
                         </div>
 
                         {problems.length > 0 && (

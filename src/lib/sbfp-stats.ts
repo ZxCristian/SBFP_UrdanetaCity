@@ -20,6 +20,7 @@ import {
   type DivisionSummarySlice,
   type Period,
   type SchoolRecordStats,
+  type SchoolType,
 } from "./sbfp-domain.ts";
 
 const ACTIVE_YEAR = `coalesce(
@@ -288,7 +289,8 @@ export async function divisionSummary(sql: Sql): Promise<DivisionSummary> {
 /**
  * One compact summary per school for the active school year and one feeding
  * period. The rows are aggregated here, so the Division Office can export all
- * 58 schools without downloading every learner record to the browser.
+ * 58 schools (or one school level) without downloading every learner record
+ * to the browser.
  *
  * The counts use the stored/imported fields exactly: no WHO reclassification
  * and no measurement fallback. Blank BMI/HFA statuses stay blank.
@@ -296,9 +298,10 @@ export async function divisionSummary(sql: Sql): Promise<DivisionSummary> {
 export async function getNutsSchoolSummaries(
   sql: Sql,
   period: Period,
+  schoolType?: SchoolType,
 ): Promise<{ sy: string; period: Period; schools: NutsSchoolSummary[] }> {
   const sy = await getActiveSchoolYear(sql);
-  const [schools, recordRows] = await Promise.all([
+  const [allSchools, recordRows] = await Promise.all([
     listSchools(sql),
     sql.query<{
       school_id: string;
@@ -317,6 +320,9 @@ export async function getNutsSchoolSummaries(
       [sy, period],
     ),
   ]);
+  const schools = schoolType
+    ? allSchools.filter((school) => school.type === schoolType)
+    : allSchools;
   const summaries = buildNutsSchoolSummaries(
     schools.map((school) => ({ id: school.id, name: school.name, type: school.type })),
     recordRows.map((row) => ({

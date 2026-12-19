@@ -1,6 +1,7 @@
 // SBFP Form 1A (.xlsx) export built on ExcelJS (Form 1A + Form 2) — real merges, styles and
 // embedded logo images (DepEd left, OK sa DepEd right), matching the printed form.
-import { Workbook, type Worksheet, type Cell } from "exceljs";
+import ExcelJS from "exceljs";
+import type { Worksheet, Cell } from "exceljs";
 import {
   BMI_STATUSES,
   FORM2_NOTE,
@@ -12,18 +13,22 @@ import {
   sortRecords,
   uppercasePersonName,
   type School,
+  type SchoolType,
   type Student,
   type SummaryMatrixRow,
 } from "./sbfp-domain.ts";
 import {
   NUTS_GRAND_TOTAL,
-  NUTS_SEARCH_GRADES,
   combineNutsRows,
   hasNutsCounts,
+  nutsSearchGrades,
   type NutsSchoolSummary,
   type NutsStatRow,
 } from "./sbfp-nuts.ts";
 import { currentSchoolYear } from "./sbfp-years.ts";
+
+const { Workbook } = ExcelJS;
+type WorkbookType = InstanceType<typeof Workbook>;
 
 // ── Shared form types ──────────────────────────────────────────────────────────
 export type {
@@ -214,7 +219,7 @@ export async function buildSbfpWorkbook(
       s.weight ? parseFloat(s.weight) : "",
       s.height ? parseFloat(s.height) : "",
       s.bmi ? parseFloat(s.bmi) : "",
-      s.bmiStatus || s.nutritionalStatus || "",
+      s.bmiStatus || "",
       s.hfaStatus || "",
       s.classificationOfBeneficiary || "",
       s.pregnant || "",
@@ -548,7 +553,7 @@ export async function buildSummaryWorkbook(
     `Generated ${new Date().toISOString().slice(0, 10)} · ${period} period${scope} · ` +
     `${school.type} · School Year ${sy}` +
     (unclassified > 0
-      ? ` · ${unclassified} learner${unclassified === 1 ? "" : "s"} counted in the Totals without a WHO 5–19 status`
+      ? ` · ${unclassified} learner${unclassified === 1 ? "" : "s"} counted in the Totals without a saved BMI status`
       : "");
   printed.font = { name: FONT, size: 8, italic: true };
 
@@ -653,17 +658,20 @@ export async function exportStudentsToExcel(
   });
 }
 
-// ── All-schools NUTS STATS (.xlsx) export — with Search sheet ─────────────────
+// ── School-level NUTS STATS (.xlsx) export — with Search sheet ────────────────
 // Mirrors the Division Office's "NUTS STATS ... With Search Function" workbook:
 // a Search sheet (school drop-down + live lookup), one stacked BMI & HFA table
 // per school for Primary beneficiaries, one SECONDARY BENEFICIARIES sheet, and
-// the DATABASE school list. Every figure comes from the stored/imported fields
-// exactly — a blank BMI/HFA status stays blank.
+// the DATABASE school list. Elementary and High School export as separate
+// workbooks. Every figure comes from the stored/imported fields exactly — a
+// blank BMI/HFA status stays blank.
 
 export interface NutsWorkbookInput {
   period: string;
   sy: string;
   schools: NutsSchoolSummary[];
+  /** Only this level's schools are written to the workbook. */
+  schoolType: SchoolType;
   /** School id to show first on the Search sheet; defaults to the first school. */
   selectedSchool?: string;
 }
@@ -706,7 +714,7 @@ function setNutsColumns(ws: Worksheet) {
   for (const [col, width] of widths) ws.getColumn(col).width = width;
 }
 
-function addNutsSheet(workbook: Workbook, name: string): Worksheet {
+function addNutsSheet(workbook: WorkbookType, name: string): Worksheet {
   const ws = workbook.addWorksheet(name, { pageSetup: nutsPageSetup() });
   setNutsColumns(ws);
   return ws;
@@ -876,17 +884,19 @@ function nutsSchoolLabels(schools: NutsSchoolSummary[]): Array<{ summary: NutsSc
   });
 }
 
-/** Build the all-schools NUTS STATS workbook (Search, BMI & HFA, Secondary, Database). */
+/** Build one school level's NUTS STATS workbook (Search, BMI & HFA, Secondary, Database). */
 export async function buildNutsSummaryWorkbook(input: NutsWorkbookInput): Promise<ArrayBuffer> {
   const workbook = new Workbook();
   workbook.calcProperties.fullCalcOnLoad = true;
-  const entries = nutsSchoolLabels(input.schools);
+  const levelSchools = input.schools.filter((school) => school.schoolType === input.schoolType);
+  const entries = nutsSchoolLabels(levelSchools);
   if (entries.length === 0) {
     const ws = addNutsSheet(workbook, "Search");
-    ws.getCell(1, 1).value = "No schools are on file.";
+    ws.getCell(1, 1).value = `No ${input.schoolType === "High School" ? "high school" : "elementary"} schools are on file.`;
     ws.getCell(1, 1).font = { name: FONT, size: 11, bold: true };
     return (await workbook.xlsx.writeBuffer()) as unknown as ArrayBuffer;
   }
+  const searchGrades = nutsSearchGrades(input.schoolType);
 
   const searchWs = addNutsSheet(workbook, "Search");
   const bmiWs = addNutsSheet(workbook, "BMI & HFA");
@@ -954,6 +964,10 @@ export async function buildNutsSummaryWorkbook(input: NutsWorkbookInput): Promis
         entry.label === input.selectedSchool?.trim().toUpperCase(),
     ) ?? entries[0]!;
   const selectedLabel = selectedEntry.label;
+  const selectedPrimary = new Map<string, NutsStatRow>();
+  for (const row of selectedEntry.summary.primary) {
+    selectedPrimary.set(`${row.grade}|${row.sex}`, row);
+  }
 
   mergeNutsBox(searchWs, 1, 1, 1, 4);
   searchWs.getCell(1, 1).value = "SEARCH SCHOOL";
@@ -1022,7 +1036,7 @@ export async function buildNutsSummaryWorkbook(input: NutsWorkbookInput): Promis
   ];
   const lookupRange = `Lookup!$A$2:$N$${lookupLastRow}`;
   let searchRow = searchDataStart;
-  for (const grade of [...NUTS_SEARCH_GRADES, NUTS_GRAND_TOTAL]) {
+  for (const grade of [...searchGrades, NUTS_GRAND_TOTAL]) {
     const groupStart = searchRow;
     const isGrand = grade === NUTS_GRAND_TOTAL;
     for (let r = groupStart; r < groupStart + 3; r++) borderCell(searchWs.getCell(r, 1));
@@ -1051,10 +1065,27 @@ export async function buildNutsSummaryWorkbook(input: NutsWorkbookInput): Promis
       setCell(2, sex);
       setCell(14, null);
 
+      const data = selectedPrimary.get(`${grade}|${sex}`);
+      const lookupValues = data
+        ? [
+            ...BMI_STATUSES.map((_, index) => data.bmi[index] ?? 0),
+            data.bmi.reduce((sum, n) => sum + n, 0),
+            ...HFA_STATUSES.map((_, index) => data.hfa[index] ?? 0),
+            data.hfa.reduce((sum, n) => sum + n, 0),
+            data.fourPs,
+            data.repeaters,
+          ]
+        : null;
+
       for (const [col, lookupCol] of searchColumns) {
         const ref = `VLOOKUP($E$1&"|"&$A$${groupStart}&"|"&$B${r},${lookupRange},${lookupCol},FALSE)`;
         const cell = searchWs.getCell(r, col);
-        cell.value = { formula: `IFERROR(IF(${ref}=0,"",${ref}),"")` };
+        // Store the value too, so apps that do not recalculate still show it.
+        const value = lookupValues ? (lookupValues[lookupCol - 2] ?? 0) : 0;
+        cell.value = {
+          formula: `IFERROR(IF(${ref}=0,"",${ref}),"")`,
+          result: value === 0 ? "" : value,
+        };
         cell.font = { name: FONT, size: 10, bold };
         cell.alignment = { horizontal: "center", vertical: "middle" };
         borderCell(cell);
@@ -1072,7 +1103,7 @@ export async function buildNutsSummaryWorkbook(input: NutsWorkbookInput): Promis
   primaryBlocks.push({
     title: "GRAND TOTAL OF PRIMARY BENEFICIARY",
     subtitle: grandSubtitle,
-    rows: combineNutsRows(entries.map((entry) => entry.summary.primary)),
+    rows: combineNutsRows(entries.map((entry) => entry.summary.primary), searchGrades),
   });
   writeNutsBlocks(bmiWs, primaryBlocks);
 
@@ -1088,7 +1119,7 @@ export async function buildNutsSummaryWorkbook(input: NutsWorkbookInput): Promis
     secondaryBlocks.push({
       title: "GRAND TOTAL OF SECONDARY BENEFICIARY",
       subtitle: grandSubtitle,
-      rows: combineNutsRows(entries.map((entry) => entry.summary.secondary)),
+      rows: combineNutsRows(entries.map((entry) => entry.summary.secondary), searchGrades),
     });
     writeNutsBlocks(secondaryWs, secondaryBlocks);
   } else {
@@ -1100,8 +1131,8 @@ export async function buildNutsSummaryWorkbook(input: NutsWorkbookInput): Promis
   return (await workbook.xlsx.writeBuffer()) as unknown as ArrayBuffer;
 }
 
-/** Build and download the all-schools NUTS STATS workbook. */
-export async function exportAllSchoolsSummaryToExcel(input: NutsWorkbookInput) {
+/** Build and download one school level's NUTS STATS workbook. */
+export async function exportSchoolsSummaryToExcel(input: NutsWorkbookInput) {
   await singleFlight(async () => {
     const buffer = await buildNutsSummaryWorkbook(input);
     const blob = new Blob([buffer], {
@@ -1110,7 +1141,35 @@ export async function exportAllSchoolsSummaryToExcel(input: NutsWorkbookInput) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `NUTS STATS (${input.period.toUpperCase()}) With Search Function.xlsx`;
+    const level = input.schoolType === "High School" ? "HIGH SCHOOL" : "ELEMENTARY";
+    a.download = `NUTS STATS (${level} ${input.period.toUpperCase()}) With Search Function.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+}
+
+/** Build and download a blank Form 1A template with the printed headers. */
+export async function exportForm1ATemplateToExcel(
+  school: SchoolFormInfo,
+  sy = currentSchoolYear(),
+  cohort?: string,
+) {
+  await singleFlight(async () => {
+    const [logoLeft, logoRight] = await Promise.all([
+      fetchLogoBase64("/deped-logo.png"),
+      fetchLogoBase64("/ok-sa-deped.png"),
+    ]);
+    const buffer = await buildSbfpWorkbook(school, [], "Template", logoLeft, logoRight, sy, cohort);
+    const blob = new Blob([buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const safeName = printedSchoolName(school, cohort).replace(/[^\w\s-]/g, "").replace(/\s+/g, "_");
+    a.download = `SBFP_Form_1A_Template_${safeName}_SY${sy}.xlsx`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

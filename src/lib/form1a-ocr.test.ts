@@ -151,13 +151,19 @@ describe("Form 1A image parser status codes", () => {
     assert.equal(rowDerived(row).classification, "Primary");
   });
 
-  it("falls back to measurements when status cells are missing", () => {
-    const row = parseOne(sampleRow({ bmiCode: "", hfaCode: "", classification: "Primary" }));
+  it("keeps blank status and classification cells blank instead of guessing", () => {
+    const row = parseOne(sampleRow({ bmiCode: "", hfaCode: "", classification: "" }));
     assert.equal(row.bmiStatus, "");
     assert.equal(row.hfaStatus, "");
-    assert.notEqual(rowDerived(row).bmiStatus, "");
-    assert.notEqual(rowDerived(row).hfaStatus, "");
-    assert.equal(rowDerived(row).classification, "Primary");
+    const derived = rowDerived(row);
+    assert.equal(derived.bmiStatus, "");
+    assert.equal(derived.hfaStatus, "");
+    assert.equal(derived.classification, "");
+    assert.notEqual(derived.bmi, "");
+    const student = rowToStudent(row, school.id, "2026-2027", "Baseline", "img-blank");
+    assert.equal(student.bmiStatus, "");
+    assert.equal(student.hfaStatus, "");
+    assert.equal(student.classificationOfBeneficiary, "");
   });
 
   it("reads word statuses from the older form", () => {

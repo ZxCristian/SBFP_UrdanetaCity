@@ -207,9 +207,20 @@ function toAccount(row: AccountDbRow): AccountRow {
 }
 
 /**
- * The one SELECT shape for an account: the row, its school's form header, and
- * how much the school has sent up (the accounts panel shows both counts).
+ * The account row and its school's form header. Kept separate from the list
+ * counts so the access check on every read/write is one light lookup instead
+ * of counting all of a school's learners and feedback first.
  */
+const ACCOUNT_BASE_SELECT = `
+  select a.email, a.role, a.full_name, a.position, a.contact, a.school_id,
+         a.status, a.temp_password, a.created_at, a.updated_at,
+         p.division, p.city_municipality_barangay, p.school_id_number,
+         p.sped_school_id_number, p.principal, p.focal_person, p.date_start_feeding, p.last_mile_school
+  from sbfp_accounts a
+  left join sbfp_school_profiles p on p.school_id = a.school_id
+`;
+
+/** The account list shape, with the learner and feedback counts the panel shows. */
 const ACCOUNT_SELECT = `
   select a.email, a.role, a.full_name, a.position, a.contact, a.school_id,
          a.status, a.temp_password, a.created_at, a.updated_at,
@@ -237,6 +248,18 @@ export async function findAccountByEmail(
 ): Promise<AccountRow | null> {
   const rows = await sql.query<AccountDbRow>(
     `${ACCOUNT_SELECT} where lower(a.email) = $1`,
+    [normalizeEmail(email)],
+  );
+  return rows[0] ? toAccount(rows[0]) : null;
+}
+
+/** Light account lookup for the access check on every server function. */
+async function findAccessAccountByEmail(
+  sql: Sql,
+  email: string,
+): Promise<AccountRow | null> {
+  const rows = await sql.query<AccountDbRow>(
+    `${ACCOUNT_BASE_SELECT} where lower(a.email) = $1`,
     [normalizeEmail(email)],
   );
   return rows[0] ? toAccount(rows[0]) : null;
@@ -300,7 +323,7 @@ export async function resolveAccess(
   sql: Sql,
   email: string,
 ): Promise<SbfpAccess | null> {
-  const account = await findAccountByEmail(sql, email);
+  const account = await findAccessAccountByEmail(sql, email);
   if (!account) return null;
   if (account.status !== "active") {
     return { email: account.email, account, scope: [] };
@@ -1207,8 +1230,10 @@ export async function upsertRecord(
   // is recorded as not pregnant. A female learner aged 10 or below defaults to
   // "No" in the form but is not locked, so an explicit "Yes" is preserved here.
   const pregnant = mustNotBePregnant(clean.sex) ? "No" : clean.pregnant;
-  const activeSy = await getActiveSchoolYear(sql);
   await ensureRecordSection(sql);
+  // Read the active year inside the insert (the same fallback as
+  // getActiveSchoolYear) so a save is one round trip after the access check.
+  const fallbackSy = currentSchoolYear();
   await sql`
     insert into sbfp_records (
       id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
@@ -1216,7 +1241,13 @@ export async function upsertRecord(
       classification_of_beneficiary, pregnant, has_young_children, dewormed,
       parent_consent_milk, four_ps, sbfp_previous_years, encoded_by, created_at, updated_at)
     values (
-      ${clean.id}, ${schoolId}, ${clean.period}, ${activeSy}, ${clean.name}, ${clean.sex},
+      ${clean.id}, ${schoolId}, ${clean.period},
+      coalesce(
+        (select sy from sbfp_school_years where closed_at is null order by sy desc limit 1),
+        (select sy from sbfp_school_years order by sy desc limit 1),
+        ${fallbackSy}
+      ),
+      ${clean.name}, ${clean.sex},
       ${clean.gradeLevel}, ${clean.section}, ${clean.dateOfBirth}, ${clean.dateOfWeighing}, ${clean.ageYears},
       ${clean.ageMonths}, ${clean.weight}, ${clean.height}, ${clean.bmi},
       ${clean.bmiStatus}, ${clean.hfaStatus}, ${clean.nutritionalStatus},

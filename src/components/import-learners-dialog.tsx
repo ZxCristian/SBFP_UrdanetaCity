@@ -4,7 +4,8 @@
  * The Division Office receives Form 1A workbooks from schools, so this dialog
  * accepts the same workbook that Student Records exports, previews exactly what
  * will be added, and only then writes the records. Invalid rows are shown but
- * never imported; learners already on file for the chosen period are skipped.
+ * never imported; learners already on file for the chosen period are skipped
+ * by default, or updated when the Admin picks that option.
  */
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import type { TC } from "@/sbfp-app";
@@ -14,9 +15,78 @@ import {
   learnerImportKey,
   type ImportedLearnerRow,
   type SbfpImportResult,
+  type SbfpImportSummary,
 } from "@/lib/sbfp-import";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+type DuplicateMode = "skip" | "update";
+
+interface FieldChange {
+  label: string;
+  from: string;
+  to: string;
+}
+
+interface UpdateCandidate {
+  row: ImportedLearnerRow;
+  existing: Student;
+  changes: FieldChange[];
+}
+
+const CHANGE_FIELDS: { key: keyof ImportedLearnerRow["student"]; label: string }[] = [
+  { key: "name", label: "Name" },
+  { key: "sex", label: "Sex" },
+  { key: "gradeLevel", label: "Grade" },
+  { key: "section", label: "Section" },
+  { key: "dateOfBirth", label: "Date of birth" },
+  { key: "dateOfWeighing", label: "Date of weighing" },
+  { key: "weight", label: "Weight" },
+  { key: "height", label: "Height" },
+  { key: "bmi", label: "BMI" },
+  { key: "bmiStatus", label: "BMI-A status" },
+  { key: "hfaStatus", label: "HFA status" },
+  { key: "classificationOfBeneficiary", label: "Classification" },
+  { key: "pregnant", label: "Pregnant" },
+  { key: "hasYoungChildren", label: "Young children" },
+  { key: "dewormed", label: "Dewormed" },
+  { key: "parentConsentMilk", label: "Milk consent" },
+  { key: "fourPs", label: "4Ps" },
+  { key: "sbfpPreviousYears", label: "SBFP previous years" },
+];
+
+const valueText = (value: unknown) => String(value ?? "").trim();
+const shownValue = (value: unknown) => valueText(value) || "—";
+const ageText = (student: { ageYears: string; ageMonths: string }) => {
+  if (!student.ageYears && !student.ageMonths) return "";
+  return `${student.ageYears || "0"} yrs ${student.ageMonths || "0"} mos`;
+};
+
+/** The saved fields that the workbook row would change. */
+function changesBetween(
+  existing: Student,
+  incoming: ImportedLearnerRow["student"],
+): FieldChange[] {
+  const changes: FieldChange[] = [];
+  for (const { key, label } of CHANGE_FIELDS) {
+    // Older records may carry only the legacy nutritionalStatus value; show
+    // that as the current BMI-A status so the update clears it too.
+    const oldValue = key === "bmiStatus"
+      ? existing.bmiStatus || existing.nutritionalStatus
+      : existing[key];
+    const before = valueText(oldValue);
+    const after = valueText(incoming[key]);
+    if (before !== after) {
+      changes.push({ label, from: before || "—", to: after || "—" });
+    }
+  }
+  const ageBefore = ageText(existing);
+  const ageAfter = ageText(incoming);
+  if (ageBefore !== ageAfter) {
+    changes.push({ label: "Age", from: ageBefore || "—", to: ageAfter || "—" });
+  }
+  return changes;
+}
 
 export interface ImportLearnersDialogProps {
   t: TC;
@@ -29,7 +99,7 @@ export interface ImportLearnersDialogProps {
   onImported: (
     rows: Student[],
     period: Period,
-    summary: { invalid: number; duplicates: number; fileName: string },
+    summary: SbfpImportSummary,
   ) => Promise<void> | void;
 }
 
@@ -53,6 +123,8 @@ export function ImportLearnersDialog({
   const [result, setResult] = useState<SbfpImportResult | null>(null);
   const [fileName, setFileName] = useState("");
   const [error, setError] = useState("");
+  const [duplicateMode, setDuplicateMode] = useState<DuplicateMode>("skip");
+  const [templateBusy, setTemplateBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const importingRef = useRef(false);
@@ -98,6 +170,7 @@ export function ImportLearnersDialog({
     setError("");
     setResult(null);
     setFileName(file.name);
+    setDuplicateMode("skip");
 
     if (!/\.(xlsx|xlsm)$/i.test(file.name)) {
       setError("Choose an Excel .xlsx workbook. Older .xls files need to be saved as .xlsx first.");
@@ -138,55 +211,116 @@ export function ImportLearnersDialog({
     pickFile(event.dataTransfer.files[0]);
   };
 
-  const validRows = result?.rows.length ?? 0;
   const invalidRowCount = result
     ? new Set(result.issues.map((issue) => issue.rowNumber)).size
     : 0;
 
-  const { ready, duplicates } = useMemo(() => {
-    if (!result) return { ready: [] as ImportedLearnerRow[], duplicates: [] as ImportedLearnerRow[] };
-    const seen = new Set(
-      period
-        ? existing.filter((student) => student.period === period).map(learnerImportKey)
-        : [],
-    );
-    const readyRows: ImportedLearnerRow[] = [];
-    const duplicatesRows: ImportedLearnerRow[] = [];
+  const { added, updates, unchanged, skipped, existingMatches } = useMemo(() => {
+    const empty = {
+      added: [] as ImportedLearnerRow[],
+      updates: [] as UpdateCandidate[],
+      unchanged: [] as UpdateCandidate[],
+      skipped: [] as ImportedLearnerRow[],
+      existingMatches: 0,
+    };
+    if (!result || !period) return empty;
+
+    const existingByKey = new Map<string, Student>();
+    for (const student of existing) {
+      if (student.period !== period) continue;
+      const key = learnerImportKey(student);
+      if (!existingByKey.has(key)) existingByKey.set(key, student);
+    }
+
+    const seenInFile = new Set<string>();
+    const addedRows: ImportedLearnerRow[] = [];
+    const updateRows: UpdateCandidate[] = [];
+    const unchangedRows: UpdateCandidate[] = [];
+    const skippedRows: ImportedLearnerRow[] = [];
+    let matches = 0;
+
     for (const row of result.rows) {
       const key = learnerImportKey(row.student);
-      if (seen.has(key)) {
-        duplicatesRows.push(row);
+      if (seenInFile.has(key)) {
+        // The same learner appears twice in the file: the first row wins.
+        skippedRows.push(row);
         continue;
       }
-      seen.add(key);
-      readyRows.push(row);
+      seenInFile.add(key);
+      const match = existingByKey.get(key);
+      if (!match) {
+        addedRows.push(row);
+        continue;
+      }
+      matches += 1;
+      if (duplicateMode === "skip") {
+        skippedRows.push(row);
+      } else {
+        const changes = changesBetween(match, row.student);
+        const candidate = { row, existing: match, changes };
+        if (changes.length === 0) unchangedRows.push(candidate);
+        else updateRows.push(candidate);
+      }
     }
-    return { ready: readyRows, duplicates: duplicatesRows };
-  }, [result, period, existing]);
 
-  const canImport = Boolean(period) && ready.length > 0 && !busy && !importing;
+    return {
+      added: addedRows,
+      updates: updateRows,
+      unchanged: unchangedRows,
+      skipped: skippedRows,
+      existingMatches: matches,
+    };
+  }, [result, period, existing, duplicateMode]);
+
+  const rowsToSave = added.length + updates.length;
+  const canImport = Boolean(period) && rowsToSave > 0 && !busy && !importing;
+
+  const downloadTemplate = async () => {
+    if (templateBusy) return;
+    setError("");
+    setTemplateBusy(true);
+    try {
+      const { exportForm1ATemplateToExcel } = await import("@/lib/sbfp-export");
+      await exportForm1ATemplateToExcel(school, sy);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The blank Form 1A template could not be built.");
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
 
   const doImport = async () => {
     if (!period) {
       setError("Choose the measurement period for this file.");
       return;
     }
-    if (ready.length === 0 || importingRef.current) return;
+    if (rowsToSave === 0 || importingRef.current) return;
     const stamp = Date.now();
-    const rows: Student[] = ready.map((row, index) => ({
+    const newRows: Student[] = added.map((row, index) => ({
+      ...row.student,
       id: `imp-${stamp}-${index}`,
       schoolId: school.id,
       sy,
       period,
-      ...row.student,
     }));
+    const updatedRows: Student[] = updates.map(({ row, existing: match }) => ({
+      ...row.student,
+      id: match.id,
+      schoolId: school.id,
+      sy,
+      period,
+    }));
+    const rows = [...newRows, ...updatedRows];
     setError("");
     importingRef.current = true;
     setImporting(true);
     try {
       await onImported(rows, period, {
         invalid: invalidRowCount,
-        duplicates: duplicates.length,
+        duplicates: skipped.length,
+        added: added.length,
+        updated: updates.length,
+        unchanged: unchanged.length,
         fileName,
       });
     } catch (err) {
@@ -330,10 +464,28 @@ export function ImportLearnersDialog({
             }}
           >
             <strong style={{ color: t.text }}>Use the SBFP Form 1A workbook.</strong> Export it from
-            Student Records or use any sheet with the same columns; the header can start on any row.
-            Import one period at a time. BMI, BMI status, HFA status and beneficiary classification
-            are taken from the workbook; a blank cell stays blank. Invalid rows are skipped and
-            listed below before anything is saved.
+            Student Records, or download the blank template below; the header can start on any row.
+            Import one period at a time. BMI, BMI status, HFA status, classification and section are
+            taken from the workbook; a blank cell stays blank. Unknown status text is flagged below,
+            and invalid rows are skipped before anything is saved.
+          </div>
+
+          <div className="flex items-center justify-between gap-3 flex-wrap text-[11px]" style={{ color: t.dim }}>
+            <span>Start from a blank Form 1A with the printed headers and this school's details.</span>
+            <button
+              type="button"
+              onClick={() => void downloadTemplate()}
+              disabled={templateBusy || importing}
+              className="px-3 py-1.5 text-xs font-semibold rounded-sm border transition-colors"
+              style={{
+                background: t.surface,
+                color: templateBusy || importing ? t.faint : t.accent,
+                borderColor: t.accent + "55",
+                cursor: templateBusy || importing ? "wait" : "pointer",
+              }}
+            >
+              {templateBusy ? "Building template…" : "↓ Download blank Form 1A template"}
+            </button>
           </div>
 
           <div
@@ -408,11 +560,12 @@ export function ImportLearnersDialog({
 
           {result && (
             <>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {[
-                  { label: "Ready", value: ready.length, color: t.accent },
+                  { label: "Ready to add", value: added.length, color: t.accent },
+                  { label: "Will update", value: updates.length, color: updates.length ? t.blue : t.dim },
                   { label: "Need attention", value: invalidRowCount, color: invalidRowCount ? t.warning : t.dim },
-                  { label: "Skipped duplicates", value: duplicates.length, color: duplicates.length ? t.blue : t.dim },
+                  { label: "Skipped", value: skipped.length, color: skipped.length ? t.blue : t.dim },
                 ].map((stat) => (
                   <div
                     key={stat.label}
@@ -455,6 +608,7 @@ export function ImportLearnersDialog({
                       type="button"
                       onClick={() => {
                         setPeriod(candidate);
+                        setDuplicateMode("skip");
                         setError("");
                       }}
                       className="px-3 py-1.5 text-xs rounded-sm cursor-pointer border transition-colors"
@@ -474,7 +628,65 @@ export function ImportLearnersDialog({
                 </div>
               </div>
 
-              {validRows > 0 && (
+              {existingMatches > 0 && (
+                <div
+                  className="text-[11px]"
+                  style={{
+                    color: t.sub,
+                    background: t.surface2,
+                    border: `1px solid ${t.border}`,
+                    borderRadius: 5,
+                    padding: "10px 12px",
+                    lineHeight: 1.55,
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-3 flex-wrap">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="text-[9px] tracking-widest uppercase" style={{ color: t.dim }}>
+                        Existing learners in {period}
+                      </div>
+                      <p className="text-[10px] mt-1" style={{ color: t.dim }}>
+                        {existingMatches} row{existingMatches === 1 ? "" : "s"} match a learner already on file for {period}.
+                      </p>
+                    </div>
+                    <div className="flex gap-1.5 flex-wrap" role="group" aria-label="Existing learner handling">
+                      <button
+                        type="button"
+                        onClick={() => setDuplicateMode("skip")}
+                        aria-pressed={duplicateMode === "skip"}
+                        className="px-3 py-1.5 text-xs rounded-sm cursor-pointer border transition-colors"
+                        style={
+                          duplicateMode === "skip"
+                            ? { background: t.accentBg, color: t.accent, borderColor: t.accent + "55" }
+                            : { background: t.surface, color: t.dim, borderColor: t.border }
+                        }
+                      >
+                        Skip them (default)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDuplicateMode("update")}
+                        aria-pressed={duplicateMode === "update"}
+                        className="px-3 py-1.5 text-xs rounded-sm cursor-pointer border transition-colors"
+                        style={
+                          duplicateMode === "update"
+                            ? { background: t.accentBg, color: t.accent, borderColor: t.accent + "55" }
+                            : { background: t.surface, color: t.dim, borderColor: t.border }
+                        }
+                      >
+                        Update existing learners
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[10px] mt-2" style={{ color: t.dim }}>
+                    {duplicateMode === "update"
+                      ? "Imported values replace the saved fields for these learners, including blank cells. Rows that repeat later in this file are skipped."
+                      : "These rows will not be added again. Choose “Update existing learners” to replace their saved values with the workbook."}
+                  </p>
+                </div>
+              )}
+
+              {added.length > 0 && (
                 <div style={{ border: `1px solid ${t.border}`, borderRadius: 5, overflow: "hidden" }}>
                   <div
                     className="flex items-center justify-between gap-3 px-3 py-2"
@@ -483,48 +695,105 @@ export function ImportLearnersDialog({
                     <div className="text-[9px] tracking-widest uppercase" style={{ color: t.dim }}>
                       Preview · {result.sheetName} · header row {result.headerRow}
                     </div>
-                    {ready.length > 5 && (
+                    {added.length > 5 && (
                       <span className="text-[10px]" style={{ color: t.dim }}>
-                        first 5 of {ready.length}
+                        first 5 of {added.length}
                       </span>
                     )}
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full border-collapse" style={{ minWidth: 650 }}>
+                    <table className="w-full border-collapse" style={{ minWidth: 860 }}>
                       <thead>
                         <tr>
-                          {["Row", "Learner", "Sex", "Grade", "Weight", "Height", "BMI status", "HFA"].map((head) => (
+                          {["Row", "Learner", "Sex", "Grade", "Weight", "Height", "BMI", "BMI status", "HFA", "Class"].map((head) => (
                             <th key={head} style={th}>{head}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
-                        {(ready.length > 0 ? ready : result.rows).slice(0, 5).map((row) => (
+                        {added.slice(0, 5).map((row) => (
                           <tr key={row.rowNumber}>
                             <td style={{ ...td, color: t.dim, fontFamily: "'JetBrains Mono',monospace" }}>{row.rowNumber}</td>
                             <td style={{ ...td, color: t.text, fontWeight: 500 }}>{row.student.name}</td>
                             <td style={td}>{row.student.sex || "—"}</td>
-                            <td style={td}>{row.student.gradeLevel || "—"}</td>
-                            <td style={{ ...td, fontFamily: "'JetBrains Mono',monospace" }}>{row.student.weight}</td>
-                            <td style={{ ...td, fontFamily: "'JetBrains Mono',monospace" }}>{row.student.height}</td>
+                            <td style={td}>
+                              {row.student.gradeLevel
+                                ? `${row.student.gradeLevel}${row.student.section ? ` / ${row.student.section}` : ""}`
+                                : "—"}
+                            </td>
+                            <td style={{ ...td, fontFamily: "'JetBrains Mono',monospace" }}>{shownValue(row.student.weight)}</td>
+                            <td style={{ ...td, fontFamily: "'JetBrains Mono',monospace" }}>{shownValue(row.student.height)}</td>
+                            <td style={{ ...td, fontFamily: "'JetBrains Mono',monospace", color: row.student.bmi ? t.text : t.faint }}>
+                              {shownValue(row.student.bmi)}
+                            </td>
                             <td style={{ ...td, color: row.student.bmiStatus ? t.bmi[row.student.bmiStatus] : t.faint }}>
-                              {row.student.bmiStatus || "—"}
+                              {shownValue(row.student.bmiStatus)}
                             </td>
                             <td style={{ ...td, color: row.student.hfaStatus ? t.hfa[row.student.hfaStatus] : t.faint }}>
-                              {row.student.hfaStatus || "—"}
+                              {shownValue(row.student.hfaStatus)}
+                            </td>
+                            <td style={{ ...td, color: row.student.classificationOfBeneficiary ? t.text : t.faint, fontWeight: row.student.classificationOfBeneficiary ? 500 : 400 }}>
+                              {shownValue(row.student.classificationOfBeneficiary)}
                             </td>
                           </tr>
                         ))}
-                        {result.rows.length === 0 && (
-                          <tr>
-                            <td colSpan={8} style={{ ...td, textAlign: "center", color: t.faint, whiteSpace: "normal", padding: 18 }}>
-                              No valid learner rows were found in this workbook.
-                            </td>
-                          </tr>
-                        )}
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+
+              {updates.length > 0 && (
+                <div style={{ border: `1px solid ${t.border}`, borderRadius: 5, overflow: "hidden" }}>
+                  <div
+                    className="flex items-center justify-between gap-3 px-3 py-2"
+                    style={{ background: t.surface2, borderBottom: `1px solid ${t.border}` }}
+                  >
+                    <div className="text-[9px] tracking-widest uppercase" style={{ color: t.dim }}>
+                      Updates to existing learners · {updates.length} record{updates.length === 1 ? "" : "s"}
+                    </div>
+                    {updates.length > 6 && (
+                      <span className="text-[10px]" style={{ color: t.dim }}>
+                        first 6 of {updates.length}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ maxHeight: 220, overflowY: "auto" }}>
+                    {updates.slice(0, 6).map(({ row, existing: match, changes }) => (
+                      <div
+                        key={`${row.rowNumber}-${match.id}`}
+                        className="px-3 py-2 text-[11px]"
+                        style={{
+                          color: t.sub,
+                          borderBottom: `1px solid ${t.surfaceDeep}`,
+                          lineHeight: 1.55,
+                        }}
+                      >
+                        <strong style={{ color: t.text }}>Row {row.rowNumber} · {row.student.name}</strong>
+                        <div className="text-[10px] mt-1" style={{ color: t.dim }}>
+                          {changes.map((change) => `${change.label}: ${change.from} → ${change.to}`).join(" · ")}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {duplicateMode === "update" && unchanged.length > 0 && (
+                <div
+                  role="status"
+                  className="text-[11px]"
+                  style={{
+                    color: t.sub,
+                    background: `${t.blue}0d`,
+                    border: `1px solid ${t.blue}35`,
+                    borderRadius: 5,
+                    padding: "8px 10px",
+                    lineHeight: 1.55,
+                  }}
+                >
+                  {unchanged.length} row{unchanged.length === 1 ? "" : "s"} already match the saved values
+                  for {period ?? "the chosen period"}; no change is needed.
                 </div>
               )}
 
@@ -566,7 +835,7 @@ export function ImportLearnersDialog({
                 </div>
               )}
 
-              {duplicates.length > 0 && (
+              {skipped.length > 0 && (
                 <div
                   className="text-[11px]"
                   style={{
@@ -578,9 +847,9 @@ export function ImportLearnersDialog({
                     lineHeight: 1.55,
                   }}
                 >
-                  {duplicates.length} row{duplicates.length === 1 ? " duplicates" : "s duplicate"} a learner
-                  already on file for {period ?? "the chosen period"} in this school, or appears twice in
-                  this file. They will not be added again.
+                  {duplicateMode === "update"
+                    ? `${skipped.length} row${skipped.length === 1 ? "" : "s"} ${skipped.length === 1 ? "repeats" : "repeat"} a learner earlier in this file. Only the first row is used.`
+                    : `${skipped.length} row${skipped.length === 1 ? "" : "s"} ${skipped.length === 1 ? "matches" : "match"} a learner already on file for ${period ?? "the chosen period"} or ${skipped.length === 1 ? "repeats" : "repeat"} earlier in this file. ${skipped.length === 1 ? "It will" : "They will"} not be added again.`}
                 </div>
               )}
             </>
@@ -593,7 +862,7 @@ export function ImportLearnersDialog({
         >
           <div className="text-[10px]" style={{ color: t.dim, lineHeight: 1.45 }}>
             {result && period
-              ? `${ready.length} ready · ${invalidRowCount} invalid · ${duplicates.length} duplicate${duplicates.length === 1 ? "" : "s"}`
+              ? `${added.length} new · ${updates.length} update${updates.length === 1 ? "" : "s"} · ${invalidRowCount} invalid · ${skipped.length} skipped${unchanged.length > 0 ? ` · ${unchanged.length} unchanged` : ""}`
               : "Nothing is saved until you confirm the preview."}
           </div>
           <div className="flex items-center gap-2">
@@ -614,12 +883,16 @@ export function ImportLearnersDialog({
               }}
             >
               {importing
-                ? `Importing ${ready.length} record${ready.length === 1 ? "" : "s"}…`
+                ? `Saving ${rowsToSave} record${rowsToSave === 1 ? "" : "s"}…`
                 : !period
                   ? "Choose a period"
-                  : ready.length > 0
-                    ? `Import ${ready.length} record${ready.length === 1 ? "" : "s"}`
-                    : "Nothing to import"}
+                  : added.length > 0 && updates.length > 0
+                    ? `Add ${added.length} · Update ${updates.length}`
+                    : added.length > 0
+                      ? `Import ${added.length} record${added.length === 1 ? "" : "s"}`
+                      : updates.length > 0
+                        ? `Update ${updates.length} record${updates.length === 1 ? "" : "s"}`
+                        : "Nothing to save"}
             </button>
           </div>
         </footer>

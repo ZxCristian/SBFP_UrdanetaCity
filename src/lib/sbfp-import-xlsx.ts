@@ -5,7 +5,9 @@
  * spreadsheet engine, and loaded only when the Division Office picks a file so
  * ExcelJS never enters the console's initial bundle.
  */
-import { Workbook } from "exceljs";
+import ExcelJS from "exceljs";
+
+const { Workbook } = ExcelJS;
 import type { School } from "./sbfp-domain.ts";
 import {
   SbfpImportFormatError,

@@ -22,10 +22,6 @@ import type { ArchivedSchoolYear, SchoolYearSummary } from "@/lib/sbfp-years";
 import {
   BMI_STATUSES,
   HFA_STATUSES,
-  calcBMI,
-  classifyBMI,
-  classifyHFA,
-  computeAge,
   getGrades,
   isSpedSchool,
   tallyRecords,
@@ -49,8 +45,8 @@ const fmt = (iso: string) => {
 };
 
 /**
- * The archived year's Form 2 rows. This mirrors the live Summary Table: WHO
- * statuses are classified from the measurements when an older row has none,
+ * The archived year's Form 2 rows. This mirrors the live Summary Table: only
+ * the stored BMI and HFA statuses are counted (a blank status stays blank),
  * and the SPED school's grades are folded together in the archive's all-school
  * view. The manual at-risk / IP figures come from the archived extras, not
  * from today's year.
@@ -67,29 +63,6 @@ function archivedSummaryRows(
   const grades = mergeSped ? allGrades.filter((grade) => !isSpedGrade(grade)) : allGrades;
   const inGrade = (grade: string, rowGrade: GradeLevel) =>
     mergeSped ? grade.replace(/^SPED /, "") === rowGrade : grade === rowGrade;
-
-  const classified = rows.map((student) => {
-    // The saved age fields win; an older record without them is read from its
-    // two dates, months included, so a learner under five lands in the WHO
-    // 0–60 month table instead of the five-year row.
-    const age = student.ageYears
-      ? { years: student.ageYears, months: student.ageMonths }
-      : computeAge(student.dateOfBirth, student.dateOfWeighing);
-    return {
-      ...student,
-      bmiStatus:
-        student.bmiStatus ||
-        classifyBMI(
-          student.bmi || calcBMI(student.weight, student.height),
-          age.years,
-          student.sex,
-          age.months,
-        ),
-      hfaStatus:
-        student.hfaStatus ||
-        classifyHFA(student.height, age.years, student.sex, age.months),
-    };
-  });
 
   const extraMap = new Map<string, { atRisk: number; ips: number }>();
   for (const extra of extras) {
@@ -121,7 +94,7 @@ function archivedSummaryRows(
   const perGrade = (grade: GradeLevel | null, label: string): SummaryMatrixRow[] =>
     (["M", "F", "Total"] as const).map((sexLabel) => {
       const sex = sexLabel === "Total" ? null : sexLabel;
-      const counts = tallyRecords(classified, grade, sex, inGrade);
+      const counts = tallyRecords(rows, grade, sex, inGrade);
       return {
         grade: label,
         sex: sexLabel,
@@ -534,7 +507,7 @@ function LearnersDialog({
                       <td className="px-3 py-2 text-center" style={{ color: t.period[r.period] ?? t.sub }}>{r.period}</td>
                       <td className="px-3 py-2 text-center" style={{ fontFamily: mono, color: t.sub }}>{r.bmi || "—"}</td>
                       <td className="px-3 py-2 text-center" style={{ fontFamily: mono, color: t.sub }}>{r.hfaStatus || "—"}</td>
-                      <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.nutritionalStatus || "—"}</td>
+                      <td className="px-3 py-2 text-center" style={{ color: t.sub }}>{r.bmiStatus || "—"}</td>
                     </tr>
                   ))}
                 </tbody>

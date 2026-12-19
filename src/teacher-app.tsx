@@ -34,7 +34,6 @@ import {
   calcBMI,
   classifyBeneficiary,
   classifyBMI,
-  classifyFromMeasurements,
   classifyHFA,
   computeAge,
   defaultsToNotPregnant,
@@ -1907,6 +1906,19 @@ function MyRecords({
     }
   };
 
+  const exportTemplate = async () => {
+    setExportError("");
+    setExporting(true);
+    try {
+      const { exportForm1ATemplateToExcel } = await import("@/lib/sbfp-export");
+      await exportForm1ATemplateToExcel(school, store.activeSy, cohort);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : "The Form 1 template could not be built.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const th: CSSProperties = {
     color: C.dim,
     fontSize: Math.max(8, Math.round(tableFont * 0.8)),
@@ -1948,6 +1960,20 @@ function MyRecords({
         </div>
         <div className="flex flex-col items-end gap-2">
           <div className="flex gap-2">
+            <button
+              onClick={exportTemplate}
+              disabled={exporting}
+              className="px-3 py-2 text-xs font-semibold rounded-sm border transition-colors"
+              style={{
+                background: C.surface,
+                color: exporting ? C.dim : C.navy,
+                borderColor: exporting ? C.border : C.navy + "60",
+                cursor: exporting ? "wait" : "pointer",
+              }}
+              title="Download a blank SBFP Form 1A with the expected headers"
+            >
+              {exporting ? "Building…" : "↓ Blank template"}
+            </button>
             <button
               onClick={exportForm1}
               disabled={exporting || visible.length === 0}
@@ -2500,25 +2526,10 @@ function SummaryTable({ school, onEntry }: { school: School; onEntry: () => void
   );
   const perPeriod = PERIODS.map(p => ({ p, n: mine.filter(r => r.period === p).length }));
 
-  /**
-   * A record can carry no stored WHO status — an older record, or one weighed
-   * before her fifth birthday, which sits outside the 5–19 tables. Classify it
-   * from its own measurements at the tables' age band here, so the table never
-   * counts a weighed learner in the learner total but in none of the status
-   * columns.
-   */
-  const rows = useMemo(
-    () => shown.map(s => {
-      if (s.bmiStatus && s.hfaStatus) return s;
-      const measured = classifyFromMeasurements(s);
-      return {
-        ...s,
-        bmiStatus: s.bmiStatus || measured.bmi,
-        hfaStatus: s.hfaStatus || measured.hfa,
-      };
-    }),
-    [shown],
-  );
+  // Every figure uses the stored status only. A blank status is never guessed
+  // from weight, height, age or the WHO tables here, so this table matches the
+  // record and the district reports.
+  const rows = shown;
 
   /** A learner's grade belongs in this row — merged rows also take the SPED grade. */
   const inGrade = (g: string, grade: GradeLevel) => (mergeSped ? g.replace(/^SPED /, "") === grade : g === grade);
@@ -2682,9 +2693,9 @@ function SummaryTable({ school, onEntry }: { school: School; onEntry: () => void
 
           {unclassified > 0 && (
             <p style={{ fontSize: 12, color: C.warn, marginTop: -6 }}>
-              {unclassified} learner{unclassified === 1 ? "" : "s"} in this period {unclassified === 1 ? "has" : "have"} no
-              BMI or height-for-age status — usually a record still missing a weight, height or date of birth. The Weight and
-              Height Totals count {unclassified === 1 ? "that learner" : "them"}; the status columns count classified learners only.
+              {unclassified} learner{unclassified === 1 ? "" : "s"} in this period {unclassified === 1 ? "has" : "have"} a
+              blank BMI or height-for-age status. The Weight and Height Totals count {unclassified === 1 ? "that learner" : "them"};
+              the status columns count only saved statuses.
             </p>
           )}
 

@@ -72,8 +72,15 @@ const GRADE_SEQUENCE = [
   "Grade 12",
 ];
 
-/** All grade rows a school-search sheet can show, in printed order. */
+/** All grade rows a combined school-search sheet can show, in printed order. */
 export const NUTS_SEARCH_GRADES = [...GRADE_SEQUENCE, "SPED"];
+
+/** Grade rows printed for one school level's export. */
+export function nutsSearchGrades(schoolType: string): string[] {
+  return schoolType === "High School"
+    ? GRADE_SEQUENCE.slice(7)
+    : [...GRADE_SEQUENCE.slice(0, 7), "SPED"];
+}
 
 interface Counts {
   bmi: number[];
@@ -119,11 +126,7 @@ function gradeKey(gradeLevel: string): string {
 }
 
 function baseGrades(type: string): string[] {
-  const elementary = type !== "High School";
-  return [
-    ...(elementary ? GRADE_SEQUENCE.slice(0, 7) : GRADE_SEQUENCE.slice(7)),
-    "SPED",
-  ];
+  return nutsSearchGrades(type);
 }
 
 function gradeRank(label: string): number {
@@ -221,7 +224,10 @@ export function buildNutsSchoolSummaries(
 }
 
 /** Add several schools' rows together for a final grand-total block. */
-export function combineNutsRows(rowSets: NutsStatRow[][]): NutsStatRow[] {
+export function combineNutsRows(
+  rowSets: NutsStatRow[][],
+  searchGrades: string[] = NUTS_SEARCH_GRADES,
+): NutsStatRow[] {
   const cells = new Map<string, Counts>();
   const observed = new Set<string>();
   for (const rows of rowSets) {
@@ -242,7 +248,7 @@ export function combineNutsRows(rowSets: NutsStatRow[][]): NutsStatRow[] {
       });
     }
   }
-  return rowsForGrades(sortGrades([...NUTS_SEARCH_GRADES, ...observed]), cells);
+  return rowsForGrades(sortGrades([...searchGrades, ...observed]), cells);
 }
 
 /** Whether a summary has any learner row worth printing. */
