@@ -1245,6 +1245,10 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
    */
   const manualStatus = useRef({ bmi: false, hfa: false });
   const resetManualStatus = () => { manualStatus.current = { bmi: false, hfa: false }; };
+  /** One stable id for a new-learner draft, so a double-click updates one row. */
+  const newIdRef = useRef(newRecordId());
+  /** Blocks a rapid second click from submitting the same form twice. */
+  const savingRef = useRef(false);
 
   const grades = getGrades(school);
 
@@ -1369,6 +1373,7 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
   };
 
   const save = () => {
+    if (savingRef.current) return;
     if (!period) {
       setPeriodError(true);
       return;
@@ -1386,7 +1391,11 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
       return;
     }
     setFormError("");
-    addRecord({ ...form, period, id: newRecordId() });
+    savingRef.current = true;
+    setTimeout(() => { savingRef.current = false; }, 400);
+    const id = newIdRef.current;
+    newIdRef.current = newRecordId();
+    addRecord({ ...form, period, id });
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
     setPeriod(null);
@@ -2484,14 +2493,13 @@ function FeedbackScreen({ profile, school }: { profile: TeacherProfile; school: 
 
 function SummaryTable({ school, onEntry }: { school: School; onEntry: () => void }) {
   const store = useTeacherStore();
-  const [cohort, setCohort] = useState<"All" | "Regular" | "SPED">("All");
+  const spedSchool = isSpedSchool(school);
+  const [cohort, setCohort] = useState<"All" | "Regular" | "SPED">(() => spedSchool ? "Regular" : "All");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   // Open on the period the school actually has records in: a teacher who has
   // just encoded Baseline should not land on an empty Endline table.
   const [chosenPeriod, setPeriod] = useState<Period | null>(null);
-
-  const spedSchool = isSpedSchool(school);
   const isSpedGrade = (g: string) => g.startsWith("SPED");
   const allGrades = getGrades(school);
   // Urdaneta 1 Central is the division's SPED school: "All Students" folds SPED
@@ -2613,7 +2621,7 @@ function SummaryTable({ school, onEntry }: { school: School; onEntry: () => void
         subtitle={`${school.name} · ${period} · SY ${formatSchoolYear(store.activeSy)}${spedSchool && cohort !== "All" ? ` · ${cohort} only` : ""}`}
         action={
           <div className="flex items-center gap-2 flex-wrap">
-            {spedSchool && (["All", "Regular", "SPED"] as const).map(c => (
+            {spedSchool && (["Regular", "SPED", "All"] as const).map(c => (
               <button
                 key={c}
                 type="button"

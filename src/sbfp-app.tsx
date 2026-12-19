@@ -1266,15 +1266,21 @@ function Dashboard({ students, school, activeSy }: { students:Student[]; school:
 // ── Data Entry ────────────────────────────────────────────────────────────────
 /** One stable id for a new-learner draft, so a double-click updates one row. */
 const newStudentId = () => `s${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+/** A fresh learner form whose gradeLevel matches the grade box's first displayed option. */
+const blankStudentForm = (school: School, sy: string): Omit<Student,"id"> => ({
+  ...EMPTY_STUDENT(school.id, "", sy),
+  gradeLevel: getGrades(school)[0] ?? "",
+});
 
 function DataEntry({ students, setStudents, onBulkImported, school, setView, editingStudent, clearEditing, activeSy }: {
   students:Student[]; setStudents:(s:Student[])=>void; onBulkImported:(rows:Student[])=>void; school:School;
   setView:(v:View)=>void; editingStudent:Student|null; clearEditing:()=>void; activeSy:string;
 }) {
   const t = useT();
+  const grades = getGrades(school);
   const [period, setPeriod] = useState<Period|null>(editingStudent?.period ?? null);
   const [form, setForm] = useState<Omit<Student,"id">>(() =>
-    editingStudent ? { ...editingStudent } : EMPTY_STUDENT(school.id, "", activeSy)
+    editingStudent ? { ...editingStudent } : blankStudentForm(school, activeSy)
   );
   /**
    * The record being edited stays fixed for the life of this form, even if a
@@ -1339,8 +1345,6 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
       setPeriodError(false);
     }
   }, [editingStudent]);
-
-  const grades = getGrades(school);
 
   // Answer "beneficiary in previous years?" from the school's archive once a
   // name (and date of birth, if given) is on the form. Debounced; returns only
@@ -1511,6 +1515,7 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
         ...form,
         period,
         id: existingId,
+        gradeLevel: form.gradeLevel || original?.gradeLevel || grades[0] || "",
         schoolId: original?.schoolId ?? school.id,
         sy: form.sy || original?.sy || activeSy,
       };
@@ -1525,10 +1530,11 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
 
     const id = newIdRef.current;
     const payload: Student = {
-      ...EMPTY_STUDENT(school.id, period, activeSy),
+      ...blankStudentForm(school, activeSy),
       ...form,
       period,
       id,
+      gradeLevel: form.gradeLevel || grades[0] || "",
       schoolId: school.id,
       sy: form.sy || activeSy,
     };
@@ -1540,7 +1546,7 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
     previousTouched.current = false;
     autoPrevious.current = false;
     setPreviousSy(null);
-    setForm(EMPTY_STUDENT(school.id, "", activeSy));
+    setForm(blankStudentForm(school, activeSy));
   };
 
   const handleCancel = () => { clearEditing(); setView("records"); };
@@ -1821,7 +1827,7 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
         </button>
         {isEditing
           ? <button onClick={handleCancel} className="px-4 py-2.5 text-sm cursor-pointer rounded-sm border transition-colors" style={{ borderColor:t.border, color:t.dim, background:t.surface }}>Cancel</button>
-          : <button onClick={() => { setPeriod(null); setPeriodError(false); resetManualStatus(); previousTouched.current = false; autoPrevious.current = false; setPreviousSy(null); setForm(EMPTY_STUDENT(school.id, "", activeSy)); }} className="px-4 py-2.5 text-sm cursor-pointer rounded-sm border" style={{ borderColor:t.border, color:t.dim }}>Clear</button>}
+          : <button onClick={() => { setPeriod(null); setPeriodError(false); resetManualStatus(); previousTouched.current = false; autoPrevious.current = false; setPreviousSy(null); setForm(blankStudentForm(school, activeSy)); }} className="px-4 py-2.5 text-sm cursor-pointer rounded-sm border" style={{ borderColor:t.border, color:t.dim }}>Clear</button>}
         <button onClick={handleCancel} className="text-xs ml-auto cursor-pointer" style={{ color:t.dim }}>View all records →</button>
       </div>
       {formError && (
@@ -2462,7 +2468,7 @@ function SummaryTable({ students, school, activeSy }: { students:Student[]; scho
   const t = useT();
   const [period, setPeriod] = useState<Period>("Endline");
   const spedSchool = isSpedSchool(school);
-  const [cohort, setCohort] = useState<"All"|"Regular"|"SPED">("All");
+  const [cohort, setCohort] = useState<"All"|"Regular"|"SPED">(() => spedSchool ? "Regular" : "All");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const { extras, setExtra } = useForm2Extras(school.id, period);
@@ -2532,7 +2538,7 @@ function SummaryTable({ students, school, activeSy }: { students:Student[]; scho
         <div className="flex flex-col items-end gap-2">
           {spedSchool && (
             <div className="flex gap-1.5">
-              {(["All","Regular","SPED"] as const).map(c => (
+              {(["Regular","SPED","All"] as const).map(c => (
                 <button key={c} onClick={() => setCohort(c)} className="px-3 py-1.5 text-xs rounded-sm cursor-pointer border transition-colors"
                   style={cohort===c
                     ? { background:t.accentBg, color:t.accent, borderColor:t.accent+"40" }
@@ -2549,7 +2555,6 @@ function SummaryTable({ students, school, activeSy }: { students:Student[]; scho
                 {p}
               </button>
             ))}
-            <ExportSchoolsSummaryButtons period={period} selectedSchool={school.id} t={t} />
             <button
               title="SBFP Form 2 — Summary of Beneficiaries & Start of Feeding"
               onClick={async () => {
