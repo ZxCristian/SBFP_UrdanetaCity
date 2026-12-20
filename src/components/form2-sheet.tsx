@@ -235,9 +235,7 @@ export function Form2Sheet({
             {cell.manual && editable && sex ? (
               <EditableCount
                 value={cell.value}
-                label={`${
-                  cell.manual === "atRisk" ? "Pupils at risk of dropping out" : "Indigenous Peoples (IPs)"
-                }, ${row.grade}, ${sex === "M" ? "male" : "female"}`}
+                label={`${cell.label}, ${row.grade}, ${sex === "M" ? "male" : "female"}`}
                 onChange={(next) =>
                   onExtraChange?.(row.grade, sex, cell.manual === "atRisk" ? { atRisk: next } : { ips: next })
                 }

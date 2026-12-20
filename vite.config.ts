@@ -52,6 +52,34 @@ function pgliteBootstrapPlugin(): Plugin {
 }
 
 /**
+ * Keep the local dev server's response headers in step with `vercel.json`.
+ *
+ * `server.headers` only reaches static files; the TanStack Start SSR handler
+ * answers HTML itself, so the headers are set in an early middleware instead.
+ * The dev CSP adds `ws:`/`wss:` to `connect-src` for the HMR socket.
+ */
+function securityHeadersPlugin(): Plugin {
+  const headers: Record<string, string> = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+    "Content-Security-Policy":
+      "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self' https://grok.com https://*.grok.com https://*.grok-sandbox.com https://freebuff.com https://*.freebuff.com; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://grok.com https://va.vercel-scripts.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss: https://grok.com https://*.grok.com https://vitals.vercel-insights.com; worker-src 'self' blob:; manifest-src 'self'; form-action 'self'",
+  };
+  return {
+    name: "app-builder:security-headers",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((_req, res, next) => {
+        for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
+        next();
+      });
+    },
+  };
+}
+
+/**
  * Live-preview OAuth popup — handled HERE so the agent never has to create a
  * `/auth/popup` route (and cannot break it by scaffolding a React page that
  * paints the full app shell in the popup).
@@ -165,6 +193,7 @@ export default defineConfig(({ command, isPreview }) => ({
     alias: [{ find: /^onnxruntime-web$/, replacement: "onnxruntime-web/wasm" }],
   },
   plugins: [
+    securityHeadersPlugin(),
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.
     authPopupPlugin(),

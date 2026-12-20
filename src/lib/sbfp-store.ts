@@ -424,6 +424,103 @@ function patchProfile(schoolId: string, patch: Partial<TeacherProfile>) {
   });
 }
 
+/** The school-list columns a school's form header owns. */
+const SCHOOL_HEADER_KEYS = [
+  "division",
+  "cityMunicipalityBarangay",
+  "schoolIdNumber",
+  "spedSchoolIdNumber",
+  "principal",
+  "focalPerson",
+  "dateStartFeeding",
+  "lastMileSchool",
+] as const;
+
+/**
+ * Apply a saved school edit locally, before the workspace reload lands, so the
+ * console shows the saved values at once.
+ */
+export function patchLocalSchool(schoolId: string, patch: Partial<School>) {
+  const header: Partial<SchoolFormDetails> = {};
+  for (const key of SCHOOL_HEADER_KEYS) {
+    if (patch[key] !== undefined) header[key] = patch[key] as never;
+  }
+  const existingProfile = state.profiles[schoolId];
+  const profiles = existingProfile
+    ? { ...state.profiles, [schoolId]: { ...existingProfile, ...header } }
+    : state.profiles;
+  const accounts = existingProfile
+    ? state.accounts.map((a) => (a.schoolId === schoolId ? { ...a, ...header } : a))
+    : state.accounts;
+  const account =
+    state.account && state.account.schoolId === schoolId && Object.keys(header).length > 0
+      ? { ...state.account, profile: { ...state.account.profile, ...header } }
+      : state.account;
+  set({
+    schools: state.schools.map((s) => (s.id === schoolId ? { ...s, ...patch } : s)),
+    profiles,
+    accounts,
+    account,
+  });
+}
+
+/** Drop a school the server has just removed. */
+export function removeLocalSchool(schoolId: string) {
+  set({ schools: state.schools.filter((s) => s.id !== schoolId) });
+}
+
+/**
+ * Apply a saved account edit locally, before the workspace reload lands, so the
+ * School Accounts panel shows the saved values at once.
+ */
+export function patchLocalAccount(
+  email: string,
+  patch: Partial<Pick<TeacherProfile, "teacherName" | "position" | "contact" | "status" | "schoolId" | "tempPassword">>,
+) {
+  const target = email.toLowerCase();
+  const same = (a: { email: string }) => a.email.toLowerCase() === target;
+  const existing = state.accounts.find(same);
+  if (!existing) return;
+  const next: TeacherProfile = { ...existing, ...patch };
+  const profiles = { ...state.profiles };
+  if (next.schoolId !== existing.schoolId) {
+    delete profiles[existing.schoolId];
+    profiles[next.schoolId] = next;
+  } else {
+    profiles[next.schoolId] = next;
+  }
+  set({
+    accounts: state.accounts.map((a) => (same(a) ? next : a)),
+    profiles,
+    account:
+      state.account && same(state.account)
+        ? {
+            ...state.account,
+            fullName: next.teacherName,
+            position: next.position,
+            contact: next.contact,
+            status: next.status,
+            tempPassword: next.tempPassword,
+            schoolId: next.schoolId,
+          }
+        : state.account,
+  });
+}
+
+/** Drop an account the server has just removed. */
+export function removeLocalAccount(email: string) {
+  const target = email.toLowerCase();
+  const same = (a: { email: string }) => a.email.toLowerCase() === target;
+  const profiles = { ...state.profiles };
+  for (const key of Object.keys(profiles)) {
+    if (same(profiles[key])) delete profiles[key];
+  }
+  set({
+    profiles,
+    accounts: state.accounts.filter((a) => !same(a)),
+  });
+}
+
 /** Save profile edits (the school information block on the SBFP forms). */
 export function saveProfile(schoolId: string, patch: Partial<TeacherProfile>) {
   if (!state.profiles[schoolId] && !state.account?.schoolId) return;

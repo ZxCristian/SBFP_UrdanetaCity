@@ -72,7 +72,7 @@ function cached(sheet: Worksheet, row: number, col: number): string | number | u
 }
 
 describe("Form 1A export and import", () => {
-  it("round-trips every exported field, including section and blank cells", async () => {
+  it("round-trips every exported field, including section, and computes blank derived cells", async () => {
     const rows = [
       learner({
         id: "a",
@@ -145,11 +145,11 @@ describe("Form 1A export and import", () => {
 
     const blank = parsed.rows.find((row) => row.student.name === "Excel Test Two")!.student;
     assert.equal(blank.section, "");
-    assert.equal(blank.bmi, "");
-    assert.equal(blank.bmiStatus, "");
-    assert.equal(blank.hfaStatus, "");
-    assert.equal(blank.nutritionalStatus, "");
-    assert.equal(blank.classificationOfBeneficiary, "");
+    assert.equal(blank.bmi, "15.28");
+    assert.equal(blank.bmiStatus, "Normal");
+    assert.equal(blank.hfaStatus, "Severely Stunted");
+    assert.equal(blank.nutritionalStatus, "Normal");
+    assert.equal(blank.classificationOfBeneficiary, "Secondary");
   });
 
   it("ships a blank template with the printed headers and no learner rows", async () => {

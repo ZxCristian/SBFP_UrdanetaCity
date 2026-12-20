@@ -1,9 +1,11 @@
-import { useState, useMemo, createContext, useContext, useEffect, useRef, Fragment, type CSSProperties } from "react";
+import { Children, cloneElement, isValidElement, useId, useState, useMemo, createContext, useContext, useEffect, useRef, Fragment, type CSSProperties, type ReactElement, type ReactNode } from "react";
 // Type-only: erased at build time, so ExcelJS stays out of the initial bundle.
 import type { SummaryMatrixRow } from "@/lib/sbfp-domain";
 // What the schools sent up through the School Portal (`/`).
 import {
   addRecord,
+  patchLocalSchool,
+  removeLocalSchool,
   removeRecord,
   restoreRecord,
   sendFeedback,
@@ -232,11 +234,50 @@ function YesNoToggle({ value, onChange, t, disabled }: { value:YesNo; onChange:(
   );
 }
 
+/** Give the first form control inside a Field's children the label's id. */
+function linkFirstControl(node: ReactNode, id: string): { node: ReactNode; linked: boolean } {
+  if (!isValidElement(node)) return { node, linked: false };
+  const props = node.props as Record<string, unknown>;
+  if (typeof node.type !== "string") {
+    // A custom field component (DateMDYInput) passes `id` on to its input.
+    return { node: cloneElement(node as ReactElement<{ id?: string }>, { id }), linked: true };
+  }
+  if (["input", "select", "textarea"].includes(node.type)) {
+    return { node: cloneElement(node as ReactElement<{ id?: string }>, { id }), linked: true };
+  }
+  const children = props.children as ReactNode;
+  if (children === undefined || children === null) return { node, linked: false };
+  let linked = false;
+  const mapChild = (child: ReactNode): ReactNode => {
+    if (linked) return child;
+    const result = linkFirstControl(child, id);
+    if (result.linked) linked = true;
+    return result.node;
+  };
+  const nextChildren = Children.map(children, mapChild);
+  if (!linked) return { node, linked: false };
+  return {
+    node: cloneElement(node as ReactElement<{ children?: ReactNode }>, { children: nextChildren }),
+    linked: true,
+  };
+}
+
 function Field({ label, children, span, t }: { label: string; children: React.ReactNode; span?: string; t: TC }) {
+  const id = useId();
+  const linked = linkFirstControl(children, id);
+  if (!linked.linked) {
+    // A button group (Yes/No, Sex): name the group with the label instead.
+    return (
+      <div className={span}>
+        <span id={id} className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color: t.dim }}>{label}</span>
+        <div role="group" aria-labelledby={id}>{children}</div>
+      </div>
+    );
+  }
   return (
     <div className={span}>
-      <label className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color: t.dim }}>{label}</label>
-      {children}
+      <label htmlFor={id} className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color: t.dim }}>{label}</label>
+      {linked.node}
     </div>
   );
 }
@@ -1065,8 +1106,8 @@ function SchoolsList({ stats, schools, setSchools, onSelect }: {
                   ))}
                   <td className="px-4 py-2.5 text-center text-xs" style={{ fontFamily:"'JetBrains Mono',monospace", color:n>0?t.sub:t.faint }}>{n}</td>
                   <td className="px-4 py-2.5">
-                    {/* Revealed on row hover / keyboard focus (see `.row-actions` in
-                        styles.css); a row being edited keeps Save / Cancel in view. */}
+                    {/* Always visible (see `.row-actions` in styles.css), so touch
+                        and keyboard users can find Open / Edit / Delete. */}
                     <div
                       className={
                         isEditing
@@ -1109,17 +1150,21 @@ function SchoolsList({ stats, schools, setSchools, onSelect }: {
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color: t.dim }}>School Name</label>
-                            <input value={editingName} onChange={e=>setEditingName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter")saveEdit(); if(e.key==="Escape")setEditingId(null); }}
+                            <label htmlFor={`school-edit-${editingId}-name`} className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color: t.dim }}>School Name</label>
+                            <input id={`school-edit-${editingId}-name`} value={editingName} onChange={e=>setEditingName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter")saveEdit(); if(e.key==="Escape")setEditingId(null); }}
                               autoFocus className="text-sm px-3 py-2 rounded-sm outline-none w-full" style={{ ...inp }} />
                           </div>
-                          {FORM_DETAIL_FIELDS.map(([key, label]) => (
+                          {FORM_DETAIL_FIELDS.map(([key, label]) => {
+                            const fieldId = `school-edit-${editingId}-${key}`;
+                            return (
                             <div key={key}>
-                              <label className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color: t.dim }}>{label}</label>
+                              {key === "lastMileSchool"
+                                ? <span id={fieldId} className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color: t.dim }}>{label}</span>
+                                : <label htmlFor={fieldId} className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color: t.dim }}>{label}</label>}
                               {key === "lastMileSchool" ? (
-                                <div className="flex gap-1.5">
+                                <div className="flex gap-1.5" role="group" aria-labelledby={fieldId}>
                                   {(["Yes","No"] as YesNo[]).map(v => (
-                                    <button key={v} type="button"
+                                    <button key={v} type="button" aria-pressed={editingDetails.lastMileSchool === v}
                                       onClick={() => setEditingDetails(d => ({ ...d, lastMileSchool: d.lastMileSchool === v ? "" : v }))}
                                       className="px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer border transition-colors"
                                       style={editingDetails.lastMileSchool === v
@@ -1130,14 +1175,15 @@ function SchoolsList({ stats, schools, setSchools, onSelect }: {
                                   ))}
                                 </div>
                               ) : (
-                                <input value={editingDetails[key]} type={key === "dateStartFeeding" ? "date" : "text"}
+                                <input id={fieldId} value={editingDetails[key]} type={key === "dateStartFeeding" ? "date" : "text"}
                                   onChange={e=>setEditingDetails(d=>({ ...d, [key]: e.target.value }))}
                                   onKeyDown={e=>{ if(e.key==="Enter")saveEdit(); if(e.key==="Escape")setEditingId(null); }}
                                   className="text-sm px-3 py-2 rounded-sm outline-none w-full"
                                   style={{ ...inp, colorScheme: t.isDark ? "dark" : "light" }} />
                               )}
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                         <div className="flex items-center gap-3">
                           <button onClick={saveEdit} className="px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer" style={{ background: t.accent, color: t.accentText }}>Save Details</button>
@@ -1486,7 +1532,10 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
       firstBtn?.focus();
       return;
     }
-    if (!form.name.trim()) return;
+    if (!form.name.trim()) {
+      setFormError("The learner's name is required.");
+      return;
+    }
     // Same rule as the school portal and the server: an unweighed learner is
     // not a record. Without this, 0 kg / 0 cm was saved and counted as a
     // learner with no BMI classification.
@@ -1793,10 +1842,13 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
             const locked = key === "pregnant" && mustNotBePregnant(form.sex);
             const defaultsNo = key === "pregnant" && !locked &&
               defaultsToNotPregnant(form.sex, form.ageYears);
+            const groupId = `learner-${key as string}`;
             return (
               <div key={key as string}>
-                <label className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color:t.dim }}>{label}</label>
-                <YesNoToggle value={form[key] as YesNo} onChange={v=>set(key,v)} t={t} disabled={locked} />
+                <span id={groupId} className="block text-[9px] tracking-widest uppercase mb-1.5" style={{ color:t.dim }}>{label}</span>
+                <div role="group" aria-labelledby={groupId}>
+                  <YesNoToggle value={form[key] as YesNo} onChange={v=>set(key,v)} t={t} disabled={locked} />
+                </div>
                 {locked && (
                   <p className="text-[10px] mt-1.5" style={{ color:t.dim, lineHeight:1.45 }}>
                     Male learners are recorded as not pregnant.
@@ -2760,6 +2812,11 @@ export default function App() {
   /** A refused school-list write (rename, add, remove) shown above the console. */
   const [schoolError, setSchoolError] = useState("");
   const [editingStudent, setEditingStudent] = useState<Student|null>(null);
+  // A refusal belongs to the screen and school where it happened; clear it
+  // when the Division Office moves elsewhere.
+  useEffect(() => {
+    setSchoolError("");
+  }, [view, selectedSchool?.id]);
   /** Feedback ids already seen; null until the browser has restored the list. */
   const [seenFeedback, setSeenFeedback] = useState<Set<string> | null>(null);
   const announcedFeedback = useRef(new Set<string>());
@@ -2806,6 +2863,19 @@ export default function App() {
       };
     });
   }, [teacherData.schools, teacherData.profiles]);
+
+  // Keep the open school in step with the school list, so a saved header edit
+  // shows on the school's dashboard and forms without a hard reload.
+  useEffect(() => {
+    if (!selectedSchool) return;
+    const fresh = schools.find(s => s.id === selectedSchool.id);
+    if (!fresh) return;
+    const changed =
+      fresh.name !== selectedSchool.name ||
+      fresh.type !== selectedSchool.type ||
+      SCHOOL_HEADER_KEYS.some(key => fresh[key] !== selectedSchool[key]);
+    if (changed) setSelectedSchool(fresh);
+  }, [schools, selectedSchool]);
 
   // Reopen the school the console last had open, once the school list is ready.
   // A school that no longer exists falls back to the district dashboard.
@@ -2907,12 +2977,15 @@ export default function App() {
   const saveSchools = (next: School[]) => {
     void (async () => {
       setSchoolError("");
+      const removed: string[] = [];
+      const patched: { id: string; patch: Partial<School> }[] = [];
       try {
         const kept = new Set(next.map(s => s.id));
         for (const school of schools) {
           if (kept.has(school.id)) continue;
           const result = await removeSchoolEntry({ data: { id: school.id } });
           if (!result.ok) throw new Error(result.message);
+          removed.push(school.id);
         }
         for (const school of next) {
           const before = schools.find(s => s.id === school.id);
@@ -2921,35 +2994,35 @@ export default function App() {
             if (!result.ok) throw new Error(result.message);
             continue;
           }
-          if (before.name !== school.name || before.type !== school.type) {
+          const patch: Partial<School> = {};
+          if (before.name !== school.name) patch.name = school.name;
+          if (before.type !== school.type) patch.type = school.type;
+          if (Object.keys(patch).length > 0) {
             const result = await updateSchoolEntry({
               data: { id: school.id, name: school.name, type: school.type },
             });
             if (!result.ok) throw new Error(result.message);
           }
           // Only the Form 1A/2 header fields are the school's profile; name and
-          // type live on the school row above.
-          const profile = teacherData.profiles[school.id];
-          if (!profile || !SCHOOL_HEADER_KEYS.some(key => school[key] !== profile[key])) continue;
-          await saveSchoolHeader({
-            data: {
-              schoolId: school.id,
-              patch: {
-                division: school.division,
-                cityMunicipalityBarangay: school.cityMunicipalityBarangay,
-                schoolIdNumber: school.schoolIdNumber,
-                spedSchoolIdNumber: school.spedSchoolIdNumber,
-                principal: school.principal,
-                focalPerson: school.focalPerson,
-                dateStartFeeding: school.dateStartFeeding,
-                lastMileSchool: school.lastMileSchool,
-              },
-            },
-          });
+          // type live on the school row above. Compare against the school row,
+          // not the accounts map: a school with no account yet still saves its
+          // header. Send only the fields that changed, so untouched blank
+          // fields are not treated as cleared required fields.
+          const headerPatch: Partial<SchoolFormDetails> = {};
+          for (const key of SCHOOL_HEADER_KEYS) {
+            if (school[key] !== before[key]) headerPatch[key] = school[key] as never;
+          }
+          if (Object.keys(headerPatch).length === 0) continue;
+          await saveSchoolHeader({ data: { schoolId: school.id, patch: headerPatch } });
+          Object.assign(patch, headerPatch);
+          patched.push({ id: school.id, patch });
         }
       } catch (err) {
         setSchoolError(err instanceof Error ? err.message : String(err));
       }
+      // Show the accepted edits at once; the full reload below reconciles the rest.
+      for (const id of removed) removeLocalSchool(id);
+      for (const { id, patch } of patched) patchLocalSchool(id, patch);
       access.reload();
     })();
   };

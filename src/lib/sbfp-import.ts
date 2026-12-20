@@ -15,6 +15,10 @@
 import {
   BMI_STATUSES,
   HFA_STATUSES,
+  calcBMI,
+  classifyBeneficiary,
+  classifyBMI,
+  classifyHFA,
   computeAge,
   getGrades,
   isoDate,
@@ -559,13 +563,15 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
     const ageYears = computedAge.years || sheetAge.years;
     const ageMonths = computedAge.years ? computedAge.months : sheetAge.months;
 
-    // Keep exactly what the workbook holds: BMI, the two statuses and the
-    // beneficiary class come from its cells. A blank cell stays blank — it is
-    // never filled from the measurements or from the WHO tables.
-    const bmi = parseMeasure(at(row, "bmi"));
-    const bmiStatus = bmiStatusCell.value;
-    const hfaStatus = hfaStatusCell.value;
-    const classification = classificationCell.value;
+    // Values the workbook supplies are kept as printed. A blank BMI, status
+    // or beneficiary class cell is computed from the measurements, the same
+    // way manual entry does; below age 6 BMI and statuses stay blank.
+    const ageNumber = parseInt(ageYears) || 0;
+    const computedBmi = ageNumber >= 6 ? calcBMI(weight, height) : "";
+    const bmi = parseMeasure(at(row, "bmi")) || computedBmi;
+    const bmiStatus = bmiStatusCell.value || (ageNumber >= 6 ? classifyBMI(bmi, ageYears, sex, ageMonths) : "");
+    const hfaStatus = hfaStatusCell.value || (ageNumber >= 6 ? classifyHFA(height, ageYears, sex, ageMonths) : "");
+    const classification = classificationCell.value || classifyBeneficiary(grade, bmiStatus, hfaStatus);
     const section = cleanSection(at(row, "section")) || sectionFromGradeCell(at(row, "grade"));
     const pregnant = mustNotBePregnant(sex) ? "No" : parseYesNo(at(row, "pregnant"));
 

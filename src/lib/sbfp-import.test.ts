@@ -74,18 +74,18 @@ describe("parseSbfpImport — imported Excel values", () => {
     assert.equal(student.classificationOfBeneficiary, "Primary");
   });
 
-  it("leaves BMI and both statuses blank when the workbook cells are blank", () => {
+  it("computes BMI and both statuses from the measurements when the workbook cells are blank", () => {
     const parsed = parseSbfpImport(grid([validRow()]), school);
     assert.equal(parsed.issues.length, 0);
     const student = parsed.rows[0]!.student;
-    assert.equal(student.bmi, "");
-    assert.equal(student.bmiStatus, "");
-    assert.equal(student.hfaStatus, "");
-    assert.equal(student.nutritionalStatus, "");
+    assert.equal(student.bmi, "15.12");
+    assert.equal(student.bmiStatus, "Normal");
+    assert.equal(student.hfaStatus, "Normal");
+    assert.equal(student.nutritionalStatus, "Normal");
     assert.equal(student.classificationOfBeneficiary, "");
   });
 
-  it("leaves BMI blank when the workbook has no BMI columns at all", () => {
+  it("computes BMI and statuses when the workbook has no BMI columns at all", () => {
     const header: ImportCell[] = [
       "Name",
       "Sex",
@@ -108,30 +108,43 @@ describe("parseSbfpImport — imported Excel values", () => {
     );
     assert.equal(parsed.issues.length, 0);
     const student = parsed.rows[0]!.student;
-    assert.equal(student.bmi, "");
-    assert.equal(student.bmiStatus, "");
-    assert.equal(student.hfaStatus, "");
+    assert.equal(student.bmi, "15.12");
+    assert.equal(student.bmiStatus, "Normal");
+    assert.equal(student.hfaStatus, "Normal");
     assert.equal(student.classificationOfBeneficiary, "");
   });
 
-  it("keeps a Primary or Secondary classification while leaving blank statuses blank", () => {
+  it("keeps a workbook classification while computing blank statuses", () => {
     const parsed = parseSbfpImport(grid([validRow({ 12: "Secondary" })]), school);
     const student = parsed.rows[0]!.student;
-    assert.equal(student.bmiStatus, "");
-    assert.equal(student.hfaStatus, "");
+    assert.equal(student.bmiStatus, "Normal");
+    assert.equal(student.hfaStatus, "Normal");
     assert.equal(student.classificationOfBeneficiary, "Secondary");
   });
 
-  it("treats placeholders such as a dash or N/A as a blank status cell", () => {
+  it("treats a dash or N/A status cell as blank and computes the status", () => {
     const parsed = parseSbfpImport(
       grid([validRow({ 10: "—", 11: "N/A", 12: "-" })]),
       school,
     );
     assert.equal(parsed.issues.length, 0);
     const student = parsed.rows[0]!.student;
+    assert.equal(student.bmiStatus, "Normal");
+    assert.equal(student.hfaStatus, "Normal");
+    assert.equal(student.classificationOfBeneficiary, "");
+  });
+
+  it("leaves BMI and statuses blank below age 6 when the cells are blank", () => {
+    const parsed = parseSbfpImport(
+      grid([validRow({ 3: "Kinder", 4: "01/15/2021", 5: "06/10/2025", 6: "4/4", 7: 16, 8: 100 })]),
+      school,
+    );
+    assert.equal(parsed.issues.length, 0);
+    const student = parsed.rows[0]!.student;
+    assert.equal(student.bmi, "");
     assert.equal(student.bmiStatus, "");
     assert.equal(student.hfaStatus, "");
-    assert.equal(student.classificationOfBeneficiary, "");
+    assert.equal(student.classificationOfBeneficiary, "Primary");
   });
 
   it("reports unknown BMI, HFA and classification text instead of blanking it", () => {

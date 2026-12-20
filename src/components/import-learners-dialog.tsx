@@ -466,8 +466,9 @@ export function ImportLearnersDialog({
             <strong style={{ color: t.text }}>Use the SBFP Form 1A workbook.</strong> Export it from
             Student Records, or download the blank template below; the header can start on any row.
             Import one period at a time. BMI, BMI status, HFA status, classification and section are
-            taken from the workbook; a blank cell stays blank. Unknown status text is flagged below,
-            and invalid rows are skipped before anything is saved.
+            taken from the workbook. If those cells are blank, they are computed from the measurements
+            for learners aged 6 and above, the same way manual entry does. Unknown status text is
+            flagged below, and invalid rows are skipped before anything is saved.
           </div>
 
           <div className="flex items-center justify-between gap-3 flex-wrap text-[11px]" style={{ color: t.dim }}>
@@ -680,7 +681,7 @@ export function ImportLearnersDialog({
                   </div>
                   <p className="text-[10px] mt-2" style={{ color: t.dim }}>
                     {duplicateMode === "update"
-                      ? "Imported values replace the saved fields for these learners, including blank cells. Rows that repeat later in this file are skipped."
+                      ? "Imported values replace the saved fields for these learners. Rows that repeat later in this file are skipped."
                       : "These rows will not be added again. Choose “Update existing learners” to replace their saved values with the workbook."}
                   </p>
                 </div>

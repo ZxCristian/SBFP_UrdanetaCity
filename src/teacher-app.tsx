@@ -1221,11 +1221,17 @@ function AccountCard({ profile }: { profile: TeacherProfile }) {
 
 // ── Data entry ────────────────────────────────────────────────────────────────
 
+/** A fresh learner form whose grade matches the first grade the school offers. */
+const blankLearnerForm = (school: School, sy: string): Omit<Student, "id"> => ({
+  ...EMPTY_STUDENT(school.id, "", sy),
+  gradeLevel: getGrades(school)[0] ?? "",
+});
+
 function DataEntry({ school, goRecords }: { school: School; goRecords: () => void }) {
   const activeSy = useTeacherStore().activeSy;
   const [period, setPeriod] = useState<Period | null>(null);
   const [form, setForm] = useState<Omit<Student, "id">>(() =>
-    EMPTY_STUDENT(school.id, "", activeSy),
+    blankLearnerForm(school, activeSy),
   );
   const [saved, setSaved] = useState(false);
   const [periodError, setPeriodError] = useState(false);
@@ -1403,7 +1409,7 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
     previousTouched.current = false;
     autoPrevious.current = false;
     setPreviousSy(null);
-    setForm(EMPTY_STUDENT(school.id, "", activeSy));
+    setForm(blankLearnerForm(school, activeSy));
   };
 
   const clear = () => {
@@ -1414,7 +1420,7 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
     previousTouched.current = false;
     autoPrevious.current = false;
     setPreviousSy(null);
-    setForm(EMPTY_STUDENT(school.id, "", activeSy));
+    setForm(blankLearnerForm(school, activeSy));
   };
 
   const ageYears = parseInt(form.ageYears) || 0;

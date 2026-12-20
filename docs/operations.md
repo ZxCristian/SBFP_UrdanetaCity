@@ -67,11 +67,14 @@ DB activity is from people using the app.
 
 - **Rotate the Division Office password** if it has ever been shared. Recovery
   mail is configured; use “Forgot password” on the console sign-in.
-- There is **no second factor** on the Division Office account yet, and it can
-  read every learner record. If that is a hard requirement, put the console
-  behind an identity-aware proxy or add TOTP before wider rollout.
-- Account and record changes are attributed (`encoded_by`, `deleted_by`,
-  feedback author), but there is no separate admin audit log yet.
+- The Division Office account can read every learner record. It supports a
+  **one-time code (TOTP)** at sign-in. Turn it on in **School Accounts →
+  One-time code at sign-in**, save the backup codes, and check the status is
+  **On**. See `docs/security.md` for the setup and recovery steps.
+- An **audit log** records administrator changes (accounts, school list, school
+  year, one-time code, bulk imports). Open **Audit log** in the console to read
+  it. Learner rows keep `encoded_by` and `deleted_by`, and feedback keeps its
+  author. See `docs/security.md`.
 - Confirm Supabase **backups / point-in-time recovery** are enabled and test one
   restore. The database holds names, birth dates and measurements of minors.
 - The portal is `Disallow: /` in `robots.txt`; keep it that way.

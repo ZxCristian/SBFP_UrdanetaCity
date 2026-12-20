@@ -27,7 +27,11 @@ import {
 import { signOut } from "@/lib/auth/client";
 import { generateTempPassword, MIN_PASSWORD_LENGTH } from "@/lib/sbfp-credentials";
 import type { School } from "@/lib/sbfp-shared";
-import type { TeacherProfile } from "@/lib/sbfp-store";
+import {
+  patchLocalAccount,
+  removeLocalAccount,
+  type TeacherProfile,
+} from "@/lib/sbfp-store";
 import type { TC } from "@/sbfp-app";
 
 const font = "'Outfit', sans-serif";
@@ -664,7 +668,10 @@ export default function AccountsPanel({
                         });
                         setBusyEmail(null);
                         if (!result.ok) setError(result.message);
-                        else onChanged();
+                        else {
+                          patchLocalAccount(account.email, { status: held ? "active" : "disabled" });
+                          onChanged();
+                        }
                       }}
                     >
                       {held ? "Lift hold" : "Put on hold"}
@@ -689,6 +696,7 @@ export default function AccountsPanel({
                         if (!result.ok) setError(result.message);
                         else {
                           setSlip(null);
+                          removeLocalAccount(account.email);
                           onChanged();
                         }
                       }}
@@ -1015,8 +1023,17 @@ function EditAccountForm({
           },
         });
         setBusy(false);
-        if (!result.ok) onError(result.message);
-        else onDone();
+        if (!result.ok) {
+          onError(result.message);
+          return;
+        }
+        patchLocalAccount(account.email, {
+          teacherName: fullName.trim(),
+          position: position.trim(),
+          contact: contact.trim(),
+          schoolId,
+        });
+        onDone();
       }}
     >
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

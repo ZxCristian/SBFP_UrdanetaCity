@@ -126,37 +126,8 @@ html {
 /*
  * Table row actions — All Schools (Open / Edit / Delete).
  *
- * On a device with a real pointer they stay out of sight until the row is
- * hovered, so the table reads as data instead of a wall of buttons. Keyboard
- * users see them the moment focus lands on one (an invisible focus target is
- * unusable), and a touch screen has no hover at all, so there they stay put.
- *
- * `:focus-visible`, not `:focus-within`: a mouse click that leaves focus behind
- * (a closed dialog hands focus back to its button) must not pin the actions in
- * view — only a keyboard user needs them kept visible.
+ * Always visible, so keyboard and touch users can find them without hover.
  */
 .row-actions {
   opacity: 1;
-  transition: opacity 120ms ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .row-actions {
-    opacity: 0;
-    /* Collapse the hidden buttons so they do not make every row taller. */
-    max-height: 0;
-    overflow: hidden;
-  }
-  .group:hover .row-actions,
-  .group:has(:focus-visible) .row-actions {
-    opacity: 1;
-    max-height: 120px;
-    overflow: visible;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .row-actions {
-    transition: none;
-  }
 }
