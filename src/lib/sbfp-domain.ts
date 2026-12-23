@@ -580,6 +580,9 @@ export const WHO_MIN_AGE = 5;
 export const WHO_MAX_AGE = 19;
 
 // ── Learner records ────────────────────────────────────────────────────────────
+/** Hover note for a learner saved without a date of birth. */
+export const MISSING_BIRTH_DATE_NOTE = "Requires attention — no date of birth.";
+
 export const EMPTY_STUDENT = (schoolId: string, period: Period|"" = "", sy = "2025-2026"): Omit<Student,"id"> => ({
   schoolId, period: (period || "") as Period, sy, name:"", sex:"", gradeLevel: "", section: "",
   dateOfBirth:"", dateOfWeighing:"", ageYears:"", ageMonths:"",

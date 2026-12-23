@@ -12,7 +12,7 @@
  * (wired into `npm test`).
  */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -72,6 +72,14 @@ import { deleteSchool, listSchools, updateSchool } from "./sbfp-schools.ts";
 import type { Student } from "@/lib/sbfp-shared";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Every migration file, in apply order, so the tests match production. */
+async function migrationFiles(): Promise<string[]> {
+  return (await readdir(join(ROOT, "migrations")))
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+}
+
 const ADMIN = "division@depedurdaneta.gov.ph";
 const TEACHER_A = "teacher.a@depedurdaneta.gov.ph";
 const SCHOOL_A = "es01";
@@ -170,21 +178,7 @@ async function refusal(run: () => Promise<unknown>): Promise<string> {
 async function emptyDb(): Promise<PGlite> {
   const fresh = new PGlite();
   await fresh.waitReady;
-  for (const file of [
-    "0001_auth.sql",
-    "0002_sbfp.sql",
-    "0003_password_reset.sql",
-    "0004_school_years.sql",
-    "0005_schools.sql",
-    "0006_remove_demo_admin.sql",
-    "0007_summary_and_trash.sql",
-    "0008_sped_school_id.sql",
-    "0009_cleanup_load_test_school.sql",
-    "0010_teacher_login_lockout.sql",
-    "0011_scale_and_retention.sql",
-    "0012_integrity_guardrails.sql",
-    "0014_record_section.sql",
-  ]) {
+  for (const file of await migrationFiles()) {
     await fresh.exec(await readFile(join(ROOT, "migrations", file), "utf8"));
   }
   return fresh;
@@ -193,21 +187,7 @@ async function emptyDb(): Promise<PGlite> {
 before(async () => {
   pg = new PGlite();
   await pg.waitReady;
-  for (const file of [
-    "0001_auth.sql",
-    "0002_sbfp.sql",
-    "0003_password_reset.sql",
-    "0004_school_years.sql",
-    "0005_schools.sql",
-    "0006_remove_demo_admin.sql",
-    "0007_summary_and_trash.sql",
-    "0008_sped_school_id.sql",
-    "0009_cleanup_load_test_school.sql",
-    "0010_teacher_login_lockout.sql",
-    "0011_scale_and_retention.sql",
-    "0012_integrity_guardrails.sql",
-    "0014_record_section.sql",
-  ]) {
+  for (const file of await migrationFiles()) {
     await pg.exec(await readFile(join(ROOT, "migrations", file), "utf8"));
   }
   sql = toSql(pg);

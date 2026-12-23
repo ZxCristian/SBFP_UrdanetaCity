@@ -37,6 +37,9 @@ function numberIn(value: string | undefined, min: number, max: number): number |
  * Weight and height are required: an SBFP record without them has no BMI and no
  * nutritional status, so it is not a record the district can report on. The
  * upper bounds catch a slipped decimal point (2450 cm) as well as zero.
+ *
+ * The date of birth is optional. A record may be saved without it; the forms
+ * and tables mark the missing date with "Requires attention" instead.
  */
 export function learnerProblem(record: LearnerFields): string | null {
   if (!String(record.name ?? "").trim()) {

@@ -50,10 +50,28 @@ function tooMany(request: Request): boolean {
 export const Route = createFileRoute("/api/client-error")({
   server: {
     handlers: {
+      // Only POST is accepted. Without GET and ANY, other methods fell
+      // through to the HTML router and returned the app page with status 200.
+      GET: async () => methodNotAllowed(),
+      ANY: async () => methodNotAllowed(),
       POST: async ({ request }) => handleClientError(request),
     },
   },
 });
+
+/** A non-POST call gets a JSON 405 that names the one allowed method. */
+function methodNotAllowed(): Response {
+  return new Response(
+    JSON.stringify({ ok: false, error: "Method Not Allowed. Use POST." }),
+    {
+      status: 405,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        Allow: "POST",
+      },
+    },
+  );
+}
 
 async function handleClientError(request: Request): Promise<Response> {
   if (tooMany(request)) {

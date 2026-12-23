@@ -29,6 +29,7 @@ import {
   EMPTY_STUDENT,
   FEEDBACK_CATEGORIES,
   HFA_STATUSES,
+  MISSING_BIRTH_DATE_NOTE,
   PAGE_SIZE_OPTIONS,
   PERIODS,
   calcBMI,
@@ -1517,7 +1518,17 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
             <input value={form.section} onChange={e => set("section", e.target.value)} placeholder="e.g. Rizal" style={control} />
           </Field>
           <Field text="Date of birth">
-            <DateMDYInput value={form.dateOfBirth} onChange={iso => set("dateOfBirth", iso)} style={control} />
+            <DateMDYInput
+              value={form.dateOfBirth}
+              onChange={iso => set("dateOfBirth", iso)}
+              style={form.dateOfBirth ? control : {
+                ...control,
+                border: `1px solid ${C.warn}`,
+                background: "#fdf1e3",
+                boxShadow: `0 0 0 2px ${C.warn}22`,
+              }}
+              title={form.dateOfBirth ? undefined : MISSING_BIRTH_DATE_NOTE}
+            />
           </Field>
           <Field text="Date of weighing">
             <DateMDYInput value={form.dateOfWeighing} onChange={iso => set("dateOfWeighing", iso)} style={control} />
@@ -2159,7 +2170,21 @@ function MyRecords({
                   <td className="px-1.5 py-2 text-left font-medium" style={{ color: C.text, borderRight: `1px solid ${C.surface2}`, whiteSpace: "normal", overflowWrap: "anywhere" }}>{s.name || "—"}</td>
                   {td(s.sex)}
                   {td(s.gradeLevel)}
-                  {td(formatDateMDY(s.dateOfBirth), { mono: true, nowrap: true })}
+                  <td
+                    className="px-1 py-2 text-center"
+                    title={s.dateOfBirth ? undefined : MISSING_BIRTH_DATE_NOTE}
+                    style={{
+                      fontFamily: mono,
+                      color: s.dateOfBirth ? C.sub : C.warn,
+                      borderRight: `1px solid ${C.surface2}`,
+                      whiteSpace: "nowrap",
+                      overflowWrap: "anywhere",
+                      background: s.dateOfBirth ? undefined : C.goldSoft,
+                      fontWeight: s.dateOfBirth ? undefined : 600,
+                    }}
+                  >
+                    {s.dateOfBirth ? formatDateMDY(s.dateOfBirth) : "—"}
+                  </td>
                   {td(formatDateMDY(s.dateOfWeighing), { mono: true, nowrap: true })}
                   {td(`${s.ageYears || "0"}/${s.ageMonths || "0"}`, { mono: true })}
                   {td(s.weight || "", { mono: true })}

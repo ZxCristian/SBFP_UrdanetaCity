@@ -11,7 +11,7 @@
  * shared confirmation, so a record never disappears on one click.
  */
 import { useEffect, useId, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { formatDateMDY } from "@/lib/sbfp-domain";
+import { formatDateMDY, MISSING_BIRTH_DATE_NOTE } from "@/lib/sbfp-domain";
 import type { Student } from "@/lib/sbfp-domain";
 
 export interface ViewPalette {
@@ -25,6 +25,7 @@ export interface ViewPalette {
   accentBg: string;
   accentText: string;
   danger: string;
+  warning: string;
   period: Record<string, string>;
   bmi: Record<string, string>;
   hfa: Record<string, string>;
@@ -114,10 +115,25 @@ export function ViewStudentDialog({
     overflowWrap: "anywhere",
   };
 
-  const field = (text: string, name: string, span = "") => (
+  const field = (text: string, name: string, span = "", attention = false) => (
     <div className={span} key={name}>
-      <span style={label}>{name}</span>
-      <div style={value}>{text || "—"}</div>
+      <span style={{ ...label, ...(attention ? { color: p.warning } : null) }}>{name}</span>
+      <div
+        style={
+          attention
+            ? {
+                ...value,
+                color: p.warning,
+                background: `${p.warning}14`,
+                border: `1px solid ${p.warning}`,
+                fontWeight: 600,
+              }
+            : value
+        }
+        title={attention ? MISSING_BIRTH_DATE_NOTE : undefined}
+      >
+        {text || "—"}
+      </div>
     </div>
   );
 
@@ -269,7 +285,7 @@ export function ViewStudentDialog({
                 {field(sex, "Sex")}
                 {field(student.gradeLevel, "Grade level")}
                 {field(student.section, "Section")}
-                {field(formatDateMDY(student.dateOfBirth), "Date of birth")}
+                {field(formatDateMDY(student.dateOfBirth), "Date of birth", "", !student.dateOfBirth)}
                 {field(formatDateMDY(student.dateOfWeighing), "Date of weighing")}
                 {field(student.sy, "School year")}
                 {field(student.ageYears, "Age — years")}

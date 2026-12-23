@@ -57,6 +57,7 @@ import {
   FEEDBACK_STATUSES,
   FORM_DETAIL_FIELDS,
   HFA_STATUSES,
+  MISSING_BIRTH_DATE_NOTE,
   PAGE_SIZE_OPTIONS,
   PERIODS,
   ageLabel,
@@ -1751,7 +1752,18 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
             <input value={form.section} onChange={e=>set("section",e.target.value)} placeholder="e.g. Rizal" style={inp} className={cls} />
           </Field>
           <Field t={t} label="Date of Birth">
-            <DateMDYInput value={form.dateOfBirth} onChange={iso=>set("dateOfBirth",iso)} style={inp} className={cls} />
+            <DateMDYInput
+              value={form.dateOfBirth}
+              onChange={iso=>set("dateOfBirth",iso)}
+              style={form.dateOfBirth ? inp : {
+                ...inp,
+                border: `1px solid ${t.warning}`,
+                background: t.isDark ? `${t.warning}1f` : "#fdf1e3",
+                boxShadow: `0 0 0 2px ${t.warning}22`,
+              }}
+              className={cls}
+              title={form.dateOfBirth ? undefined : MISSING_BIRTH_DATE_NOTE}
+            />
           </Field>
           <Field t={t} label="Date of Weighing">
             <DateMDYInput value={form.dateOfWeighing} onChange={iso=>set("dateOfWeighing",iso)} style={inp} className={cls} />
@@ -2292,7 +2304,21 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, onAddS
                   </td>
                   {td(s.sex)}
                   {td(s.gradeLevel)}
-                  {td(formatDateMDY(s.dateOfBirth), { mono: true, nowrap: true })}
+                  <td
+                    className="px-1 py-2 text-center"
+                    title={s.dateOfBirth ? undefined : MISSING_BIRTH_DATE_NOTE}
+                    style={{
+                      fontFamily: "'JetBrains Mono',monospace",
+                      color: s.dateOfBirth ? t.sub : t.warning,
+                      borderRight: `1px solid ${t.surfaceDeep}`,
+                      whiteSpace: "nowrap",
+                      overflowWrap: "anywhere",
+                      background: s.dateOfBirth ? undefined : `${t.warning}1f`,
+                      fontWeight: s.dateOfBirth ? undefined : 600,
+                    }}
+                  >
+                    {s.dateOfBirth ? formatDateMDY(s.dateOfBirth) : "—"}
+                  </td>
                   {td(formatDateMDY(s.dateOfWeighing), { mono: true, nowrap: true })}
                   {td(`${s.ageYears || "0"}/${s.ageMonths || "0"}`, { mono: true })}
                   {td(s.weight || "", { mono: true })}
@@ -2357,6 +2383,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, onAddS
           accentBg: t.accentBg,
           accentText: t.accentText,
           danger: t.danger,
+          warning: t.warning,
           period: t.period,
           bmi: t.bmi,
           hfa: t.hfa,

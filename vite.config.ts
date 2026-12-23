@@ -56,7 +56,8 @@ function pgliteBootstrapPlugin(): Plugin {
  *
  * `server.headers` only reaches static files; the TanStack Start SSR handler
  * answers HTML itself, so the headers are set in an early middleware instead.
- * The dev CSP adds `ws:`/`wss:` to `connect-src` for the HMR socket.
+ * The CSP header is not set here: `src/start.ts` sets it on every response with
+ * a per-request script nonce (the dev variant adds `ws:`/`wss:` for HMR).
  */
 function securityHeadersPlugin(): Plugin {
   const headers: Record<string, string> = {
@@ -64,8 +65,6 @@ function securityHeadersPlugin(): Plugin {
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
-    "Content-Security-Policy":
-      "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self' https://grok.com https://*.grok.com https://*.grok-sandbox.com https://freebuff.com https://*.freebuff.com; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://grok.com https://va.vercel-scripts.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss: https://grok.com https://*.grok.com https://vitals.vercel-insights.com; worker-src 'self' blob:; manifest-src 'self'; form-action 'self'",
   };
   return {
     name: "app-builder:security-headers",

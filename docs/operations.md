@@ -77,4 +77,84 @@ DB activity is from people using the app.
   author. See `docs/security.md`.
 - Confirm Supabase **backups / point-in-time recovery** are enabled and test one
   restore. The database holds names, birth dates and measurements of minors.
+- The Supabase Data API is not used. Migration `0016_row_level_security.sql`
+  enables RLS on every public table and revokes all privileges from `anon` and
+  `authenticated`. Verify the checks in `docs/security.md` section 6 and turn
+  off **Enable Data API** in the Supabase dashboard.
 - The portal is `Disallow: /` in `robots.txt`; keep it that way.
+- CSP is set by the server with a new nonce on each request (`src/start.ts`).
+  Do not add `Content-Security-Policy` back to `vercel.json`: a second static
+  policy would block the nonced hydration scripts. See `docs/security.md`.
+
+## Database integrity audit
+
+Migration `0017_integrity_constraints.sql` adds the missing foreign keys
+(`sbfp_mfa.email`, `sbfp_mfa_backup.email`, `sbfp_school_profiles_archive.school_id`)
+and validates every `NOT VALID` constraint that the current rows satisfy. A
+constraint with an orphan stays `NOT VALID` and the migration prints a notice.
+
+Run this audit in the Supabase SQL editor after the migration:
+
+```sql
+-- 1. Constraints that are still NOT VALID. Fix these first.
+select conrelid::regclass as table_name, conname, convalidated
+from pg_constraint
+where connamespace = 'public'::regnamespace
+  and not convalidated
+order by table_name, conname;
+
+-- 2. Orphan rows by parent table (each count must be 0).
+select 'sbfp_records.school_id' as check_name, count(*) as orphans
+from sbfp_records r
+where not exists (select 1 from sbfp_schools s where s.id = r.school_id)
+union all
+select 'sbfp_records.sy', count(*)
+from sbfp_records r
+where not exists (select 1 from sbfp_school_years y where y.sy = r.sy)
+union all
+select 'sbfp_feedback.school_id', count(*)
+from sbfp_feedback f
+where not exists (select 1 from sbfp_schools s where s.id = f.school_id)
+union all
+select 'sbfp_feedback.sy', count(*)
+from sbfp_feedback f
+where not exists (select 1 from sbfp_school_years y where y.sy = f.sy)
+union all
+select 'sbfp_summary_extras.school_id', count(*)
+from sbfp_summary_extras e
+where not exists (select 1 from sbfp_schools s where s.id = e.school_id)
+union all
+select 'sbfp_summary_extras.sy', count(*)
+from sbfp_summary_extras e
+where not exists (select 1 from sbfp_school_years y where y.sy = e.sy)
+union all
+select 'sbfp_accounts.school_id', count(*)
+from sbfp_accounts a
+where a.school_id is not null
+  and not exists (select 1 from sbfp_schools s where s.id = a.school_id)
+union all
+select 'sbfp_school_profiles_archive.school_id', count(*)
+from sbfp_school_profiles_archive p
+where not exists (select 1 from sbfp_schools s where s.id = p.school_id);
+
+-- 3. Duplicate learner audit (optional: decide on a unique rule later).
+select school_id, sy, period, lower(name) as name, date_of_birth, sex, count(*) as rows
+from sbfp_records
+where deleted_at is null
+ group by school_id, sy, period, lower(name), date_of_birth, sex
+having count(*) > 1
+order by rows desc;
+```
+
+Fix an orphan by moving it to a real school/year, or delete only after a
+backup. Then validate the constraint again, for example:
+
+```sql
+begin;
+alter table sbfp_records validate constraint sbfp_records_school_fk;
+alter table sbfp_records validate constraint sbfp_records_sy_fk;
+commit;
+```
+
+Do not add a unique learner constraint until the duplicate query returns no
+rows.
