@@ -808,9 +808,9 @@ export function rowProblems(
     problems.push("Grade is missing or not offered by this school.");
   }
   const today = Date.now();
-  if (!row.dateOfBirth) {
-    problems.push("Date of birth is missing.");
-  } else if (Date.parse(`${row.dateOfBirth}T00:00:00`) > today) {
+  // The date of birth is optional. A row without it can still be imported;
+  // Student Records marks the missing date for attention.
+  if (row.dateOfBirth && Date.parse(`${row.dateOfBirth}T00:00:00`) > today) {
     problems.push("Date of birth is in the future.");
   }
   if (!row.dateOfWeighing) {

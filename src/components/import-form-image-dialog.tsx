@@ -22,6 +22,7 @@ import { DateMDYInput } from "@/components/date-mdy-input";
 import {
   BMI_STATUSES,
   HFA_STATUSES,
+  MISSING_BIRTH_DATE_NOTE,
   PERIODS,
   getGrades,
   type GradeLevel,
@@ -1201,7 +1202,17 @@ export function ImportFormImageDialog({
                             <DateMDYInput
                               value={row.dateOfBirth}
                               onChange={(iso) => patchRow(row.key, { dateOfBirth: iso })}
-                              style={inputStyle}
+                              style={
+                                row.dateOfBirth
+                                  ? inputStyle
+                                  : {
+                                      ...inputStyle,
+                                      border: `1px solid ${t.warning}`,
+                                      background: t.isDark ? `${t.warning}1f` : "#fdf1e3",
+                                      boxShadow: `0 0 0 2px ${t.warning}22`,
+                                    }
+                              }
+                              title={row.dateOfBirth ? undefined : MISSING_BIRTH_DATE_NOTE}
                               aria-label={`Row ${index + 1} date of birth`}
                             />,
                           )}

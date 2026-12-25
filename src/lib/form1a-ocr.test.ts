@@ -3,11 +3,12 @@ import { describe, it } from "node:test";
 import {
   parseForm1AFromOcr,
   rowDerived,
+  rowProblems,
   rowToStudent,
   type OcrTextCell,
   type OcrTextLine,
 } from "./form1a-ocr.ts";
-import type { School } from "./sbfp-domain.ts";
+import { getGrades, type School } from "./sbfp-domain.ts";
 
 const school = {
   id: "es01",
@@ -184,6 +185,27 @@ describe("Form 1A image parser status codes", () => {
     assert.equal(row.bmiStatus, "Wasted");
     assert.equal(row.hfaStatus, "Severely Stunted");
     assert.equal(row.classificationOfBeneficiary, "Secondary");
+  });
+});
+
+describe("Form 1A image parser problems", () => {
+  it("allows a row with no date of birth", () => {
+    // Keep the weighing date fixed so this test does not depend on today's year.
+    const row = {
+      ...parseOne(sampleRow({ dob: "" })),
+      dateOfBirth: "",
+      dateOfWeighing: "2026-12-04",
+    };
+    assert.deepEqual(rowProblems(row, getGrades(school), "Baseline"), []);
+    const student = rowToStudent(row, school.id, "2026-2027", "Baseline", "img-no-dob");
+    assert.equal(student.dateOfBirth, "");
+    assert.deepEqual([student.ageYears, student.ageMonths], ["", ""]);
+  });
+
+  it("still flags a date of birth in the future", () => {
+    const row = { ...parseOne(sampleRow()), dateOfBirth: "2099-02-24" };
+    const problems = rowProblems(row, getGrades(school), "Baseline");
+    assert.ok(problems.includes("Date of birth is in the future."));
   });
 });
 
