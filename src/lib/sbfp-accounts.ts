@@ -49,7 +49,7 @@ import { listSchools } from "./sbfp-schools.ts";
 import { archivedSchoolStats, divisionSummary, schoolRecordStats } from "./sbfp-stats.ts";
 import { currentSchoolYear, getActiveSchoolYear, SchoolYearError } from "./sbfp-years.ts";
 import type { ArchivedSchoolYear } from "./sbfp-years.ts";
-import { learnerProblem } from "./sbfp-validation.ts";
+import { learnerProblem, normalizeHeight } from "./sbfp-validation.ts";
 import { mustNotBePregnant } from "./sbfp-domain.ts";
 
 export type AccountRole = "admin" | "teacher";
@@ -1079,6 +1079,7 @@ interface RecordDbRow {
   age_months: string;
   weight: string;
   height: string;
+  height_from_meters: boolean;
   bmi: string;
   bmi_status: string;
   hfa_status: string;
@@ -1095,7 +1096,7 @@ interface RecordDbRow {
 
 const RECORD_COLUMNS = `
   id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
-  age_years, age_months, weight, height, bmi, bmi_status, hfa_status, nutritional_status,
+  age_years, age_months, weight, height, height_from_meters, bmi, bmi_status, hfa_status, nutritional_status,
   classification_of_beneficiary, pregnant, has_young_children, dewormed,
   parent_consent_milk, four_ps, sbfp_previous_years, data_review
 `;
@@ -1103,16 +1104,17 @@ const RECORD_COLUMNS = `
 let recordColumnsReady: Promise<void> | null = null;
 
 /**
- * Create migration 0014's `section` column and migration 0018's `data_review`
- * column on first use.
+ * Create migration 0014's `section` column, migration 0018's `data_review`
+ * column and migration 0019's `height_from_meters` column on first use.
  *
  * A release can reach production before its migration is applied: the deploy is
  * manual and `migrations/` is applied by a separate workflow. Every learner read
  * and write names these columns, so an un-migrated database would fail them all —
  * and the Division Office's whole workspace read with them. The statements are
  * idempotent and resolve once per serverless instance, so the database heals
- * itself instead. `migrations/0014_record_section.sql` and
- * `migrations/0018_record_data_review.sql` stay the canonical schema. Same
+ * itself instead. `migrations/0014_record_section.sql`,
+ * `migrations/0018_record_data_review.sql` and
+ * `migrations/0019_height_from_meters.sql` stay the canonical schema. Same
  * pattern as the login-lock columns in `auth/sign-in-lockout.server.ts`.
  */
 function ensureRecordColumns(sql: Sql): Promise<void> {
@@ -1124,6 +1126,10 @@ function ensureRecordColumns(sql: Sql): Promise<void> {
     await sql`
       alter table sbfp_records
         add column if not exists data_review text not null default ''
+    `;
+    await sql`
+      alter table sbfp_records
+        add column if not exists height_from_meters boolean not null default false
     `;
   })().catch((err) => {
     recordColumnsReady = null;
@@ -1153,6 +1159,7 @@ function toStudent(row: RecordDbRow): Student {
     ageMonths: row.age_months,
     weight: row.weight,
     height: row.height,
+    heightFromMeters: row.height_from_meters === true,
     bmi: row.bmi,
     bmiStatus: row.bmi_status as Student["bmiStatus"],
     hfaStatus: row.hfa_status as Student["hfaStatus"],
@@ -1193,6 +1200,7 @@ function sanitizeRecord(record: RecordInput): RecordInput {
   const text = (value: unknown, max: number) => String(value ?? "").trim().slice(0, max);
   const id = text(record.id, 120);
   if (!id) throw new AccountError("invalid_record", "A learner record needs an id.");
+  const measuredHeight = normalizeHeight(record.height);
   return {
     ...record,
     id,
@@ -1207,7 +1215,8 @@ function sanitizeRecord(record: RecordInput): RecordInput {
     ageYears: text(record.ageYears, 3),
     ageMonths: text(record.ageMonths, 3),
     weight: text(record.weight, 10),
-    height: text(record.height, 10),
+    height: text(measuredHeight.height, 10),
+    heightFromMeters: measuredHeight.fromMeters || record.heightFromMeters === true,
     bmi: text(record.bmi, 10),
     bmiStatus: text(record.bmiStatus, 40) as RecordInput["bmiStatus"],
     hfaStatus: text(record.hfaStatus, 40) as RecordInput["hfaStatus"],
@@ -1245,7 +1254,7 @@ export async function upsertRecord(
   await sql`
     insert into sbfp_records (
       id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
-      age_years, age_months, weight, height, bmi, bmi_status, hfa_status, nutritional_status,
+      age_years, age_months, weight, height, height_from_meters, bmi, bmi_status, hfa_status, nutritional_status,
       classification_of_beneficiary, pregnant, has_young_children, dewormed,
       parent_consent_milk, four_ps, sbfp_previous_years, encoded_by, created_at, updated_at)
     values (
@@ -1257,7 +1266,7 @@ export async function upsertRecord(
       ),
       ${clean.name}, ${clean.sex},
       ${clean.gradeLevel}, ${clean.section}, ${clean.dateOfBirth}, ${clean.dateOfWeighing}, ${clean.ageYears},
-      ${clean.ageMonths}, ${clean.weight}, ${clean.height}, ${clean.bmi},
+      ${clean.ageMonths}, ${clean.weight}, ${clean.height}, ${clean.heightFromMeters === true}, ${clean.bmi},
       ${clean.bmiStatus}, ${clean.hfaStatus}, ${clean.nutritionalStatus},
       ${clean.classificationOfBeneficiary}, ${pregnant}, ${clean.hasYoungChildren},
       ${clean.dewormed}, ${clean.parentConsentMilk}, ${clean.fourPs},
@@ -1276,6 +1285,7 @@ export async function upsertRecord(
       age_months = excluded.age_months,
       weight = excluded.weight,
       height = excluded.height,
+      height_from_meters = excluded.height_from_meters,
       bmi = excluded.bmi,
       bmi_status = excluded.bmi_status,
       hfa_status = excluded.hfa_status,
@@ -1344,6 +1354,7 @@ export async function upsertRecords(
       age_months: clean.ageMonths,
       weight: clean.weight,
       height: clean.height,
+      height_from_meters: clean.heightFromMeters === true,
       bmi: clean.bmi,
       bmi_status: clean.bmiStatus,
       hfa_status: clean.hfaStatus,
@@ -1363,17 +1374,17 @@ export async function upsertRecords(
   const saved = await sql<{ id: string }>`
     insert into sbfp_records (
       id, school_id, period, sy, name, sex, grade_level, section, date_of_birth, date_of_weighing,
-      age_years, age_months, weight, height, bmi, bmi_status, hfa_status, nutritional_status,
+      age_years, age_months, weight, height, height_from_meters, bmi, bmi_status, hfa_status, nutritional_status,
       classification_of_beneficiary, pregnant, has_young_children, dewormed,
       parent_consent_milk, four_ps, sbfp_previous_years, encoded_by, created_at, updated_at)
     select x.id, ${schoolId}, x.period, ${activeSy}, x.name, x.sex, x.grade_level, x.section,
-      x.date_of_birth, x.date_of_weighing, x.age_years, x.age_months, x.weight, x.height,
+      x.date_of_birth, x.date_of_weighing, x.age_years, x.age_months, x.weight, x.height, x.height_from_meters,
       x.bmi, x.bmi_status, x.hfa_status, x.nutritional_status,
       x.classification_of_beneficiary, x.pregnant, x.has_young_children, x.dewormed,
       x.parent_consent_milk, x.four_ps, x.sbfp_previous_years, ${encodedBy ?? null}, now(), now()
     from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as x(
       id text, period text, name text, sex text, grade_level text, section text, date_of_birth text,
-      date_of_weighing text, age_years text, age_months text, weight text, height text,
+      date_of_weighing text, age_years text, age_months text, weight text, height text, height_from_meters boolean,
       bmi text, bmi_status text, hfa_status text, nutritional_status text,
       classification_of_beneficiary text, pregnant text, has_young_children text,
       dewormed text, parent_consent_milk text, four_ps text, sbfp_previous_years text)
@@ -1390,6 +1401,7 @@ export async function upsertRecords(
       age_months = excluded.age_months,
       weight = excluded.weight,
       height = excluded.height,
+      height_from_meters = excluded.height_from_meters,
       bmi = excluded.bmi,
       bmi_status = excluded.bmi_status,
       hfa_status = excluded.hfa_status,

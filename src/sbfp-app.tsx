@@ -25,7 +25,7 @@ import {
   type LearnerSortKey,
 } from "@/lib/records-table";
 import { attentionReasons } from "@/lib/sbfp-attention";
-import { learnerProblem } from "@/lib/sbfp-validation";
+import { learnerProblem, normalizeHeight } from "@/lib/sbfp-validation";
 import {
   createSchoolEntry,
   fetchNutsSchoolSummaries,
@@ -1471,7 +1471,8 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
       const ageY = next.ageYears;
       const sex = next.sex;
       const weight = key === "weight" ? val : f.weight;
-      const height = key === "height" ? val : f.height;
+      // A height typed in metres (1.18) is read as cm for BMI and the statuses.
+      const height = normalizeHeight(key === "height" ? val : f.height).height;
       // BMI and the automatic WHO statuses start at age 6. Below 6, BMI stays
       // blank and the statuses are chosen by hand or left blank.
       const autoAge = (parseInt(ageY) || 0) >= 6;
@@ -1558,6 +1559,8 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
     setTimeout(() => { savingRef.current = false; }, 400);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
+    // A height typed in metres is saved in cm and marked for attention.
+    const measuredHeight = normalizeHeight(form.height);
 
     const existingId = editingId ?? editingStudent?.id ?? null;
     if (existingId) {
@@ -1571,6 +1574,12 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
         gradeLevel: form.gradeLevel || original?.gradeLevel || grades[0] || "",
         schoolId: original?.schoolId ?? school.id,
         sy: form.sy || original?.sy || activeSy,
+        height: measuredHeight.height,
+        // Keep the metre-conversion mark until the height itself is changed.
+        heightFromMeters:
+          measuredHeight.fromMeters ||
+          (original?.heightFromMeters === true &&
+            measuredHeight.height === String(original?.height ?? "").trim()),
         // Editing the data needs a fresh check before it can be accepted again.
         dataReview: "",
       };
@@ -1592,6 +1601,8 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
       gradeLevel: form.gradeLevel || grades[0] || "",
       schoolId: school.id,
       sy: form.sy || activeSy,
+      height: measuredHeight.height,
+      heightFromMeters: measuredHeight.fromMeters,
     };
     newIdRef.current = newStudentId();
     setStudents([...students, payload]);
@@ -1797,7 +1808,7 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
             <input type="number" step="0.1" min={0.1} max={300} required value={form.weight} onChange={e=>set("weight",e.target.value)} placeholder="e.g. 24.5" style={inp} className={cls} />
           </Field>
           <Field t={t} label="Height (cm)">
-            <input type="number" step="0.1" min={1} max={250} required value={form.height} onChange={e=>set("height",e.target.value)} placeholder="e.g. 118.0" style={inp} className={cls} />
+            <input type="number" step="0.01" min={0.5} max={250} required value={form.height} onChange={e=>set("height",e.target.value)} placeholder="e.g. 118.0" style={inp} className={cls} />
           </Field>
           <Field t={t} label={`BMI${ageYrs>=6?" (auto)":""}`}>
             <input value={form.bmi} readOnly

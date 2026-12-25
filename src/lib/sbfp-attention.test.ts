@@ -157,6 +157,19 @@ describe("learner data attention checks", () => {
     }
   });
 
+  it("flags a height changed from metres, and a metre height not yet converted", () => {
+    assert.ok(
+      attentionReasons(student({ height: "145", heightFromMeters: true })).includes(
+        "Height was converted from metres to cm. Check the value.",
+      ),
+    );
+    assert.ok(
+      attentionReasons(student({ height: "1.45" })).some((reason) =>
+        reason.startsWith("Height 1.45 looks like metres."),
+      ),
+    );
+  });
+
   it("accepts a rounded printed BMI and flags non-numeric digits", () => {
     assert.ok(!attentionReasons(student({ bmi: "16.1" })).includes("BMI does not match the weight and height."));
     assert.ok(attentionReasons(student({ bmi: "16,1" })).includes("BMI is not a number."));

@@ -32,6 +32,7 @@ import {
   type YesNo,
 } from "@/lib/sbfp-domain";
 import { learnerImportKey, type SbfpImportSummary } from "@/lib/sbfp-import";
+import { normalizeHeight } from "@/lib/sbfp-validation";
 import {
   blankForm1ARow,
   parseForm1AFromOcr,
@@ -46,7 +47,14 @@ import {
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 /** The six yes/no columns, in printed order. */
-const YES_NO_FIELDS: { key: keyof Form1ARow; label: string }[] = [
+type YesNoKey =
+  | "pregnant"
+  | "hasYoungChildren"
+  | "dewormed"
+  | "parentConsentMilk"
+  | "fourPs"
+  | "sbfpPreviousYears";
+const YES_NO_FIELDS: { key: YesNoKey; label: string }[] = [
   { key: "pregnant", label: "Pregnant" },
   { key: "hasYoungChildren", label: "0–1 yr children" },
   { key: "dewormed", label: "Dewormed" },
@@ -1078,6 +1086,12 @@ export function ImportFormImageDialog({
                 <div className="flex flex-col gap-3">
                   {analysis.items.map(({ row, problems, duplicate }, index) => {
                     const derived = rowDerived(row);
+                    const measuredHeight = normalizeHeight(row.height);
+                    const heightNote = row.heightFromMeters
+                      ? `Height was read in metres and changed to ${row.height} cm. It will be marked Needs attention.`
+                      : measuredHeight.fromMeters
+                        ? `Height ${row.height.trim()} looks like metres. It will be saved as ${measuredHeight.height} cm and marked Needs attention.`
+                        : "";
                     const borderColor =
                       problems.length > 0
                         ? t.warning + "66"
@@ -1241,7 +1255,9 @@ export function ImportFormImageDialog({
                             <input
                               inputMode="decimal"
                               value={row.height}
-                              onChange={(event) => patchRow(row.key, { height: event.target.value })}
+                              onChange={(event) =>
+                                patchRow(row.key, { height: event.target.value, heightFromMeters: false })
+                              }
                               placeholder="cm"
                               style={inputStyle}
                               aria-label={`Row ${index + 1} height`}
@@ -1302,6 +1318,15 @@ export function ImportFormImageDialog({
                             : ""}{" "}
                           · BMI-A, HFA and Classification stay as shown; blank stays blank. Check them against the picture.
                         </div>
+
+                        {heightNote && (
+                          <div
+                            className="px-3 pb-2.5 text-[10px]"
+                            style={{ color: t.warning, lineHeight: 1.55 }}
+                          >
+                            {heightNote}
+                          </div>
+                        )}
 
                         {problems.length > 0 && (
                           <div

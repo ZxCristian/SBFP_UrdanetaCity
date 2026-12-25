@@ -23,6 +23,30 @@ export interface LearnerFields {
   height?: string;
 }
 
+/** A height read from the form, with a note when the value was in metres. */
+export interface NormalizedHeight {
+  /** The height in centimetres (or the typed text when it is not a number). */
+  height: string;
+  /** True when a value from 0.5 to 2.5 was taken as metres and changed to cm. */
+  fromMeters: boolean;
+}
+
+/**
+ * Read a height as centimetres. A value from 0.5 to 2.5 is taken as metres
+ * (1.45 → 145 cm) so BMI and the forms stay correct. The caller marks the
+ * record for attention so the Division Office still checks the value.
+ */
+export function normalizeHeight(value: string | undefined): NormalizedHeight {
+  const text = String(value ?? "").trim();
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const number = Number(text);
+    if (number >= 0.5 && number <= 2.5) {
+      return { height: String(Math.round(number * 100)), fromMeters: true };
+    }
+  }
+  return { height: text, fromMeters: false };
+}
+
 function numberIn(value: string | undefined, min: number, max: number): number | null {
   const text = String(value ?? "").trim();
   if (!/^\d+(\.\d+)?$/.test(text)) return null;
@@ -64,7 +88,7 @@ export function learnerProblem(record: LearnerFields): string | null {
   if (numberIn(record.weight, 0.1, MAX_WEIGHT_KG) === null) {
     return `Weight must be between 0.1 and ${MAX_WEIGHT_KG} kg.`;
   }
-  if (numberIn(record.height, 1, MAX_HEIGHT_CM) === null) {
+  if (numberIn(normalizeHeight(record.height).height, 1, MAX_HEIGHT_CM) === null) {
     return `Height must be between 1 and ${MAX_HEIGHT_CM} cm.`;
   }
   return null;

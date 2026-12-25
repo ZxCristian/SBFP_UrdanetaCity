@@ -672,6 +672,18 @@ describe("editing a learner record", () => {
 
     assert.equal(await setRecordReview(db, "missing_record", "correct"), false);
   });
+
+  it("converts a height in metres to cm and keeps the attention mark", async () => {
+    await upsertRecord(db, SCHOOL_A, record("height_m", "Metre Height Learner", { height: "1.45" }));
+    let saved = (await getSchoolRecords(db, SCHOOL_A)).records.find((row) => row.id === "height_m");
+    assert.equal(saved?.height, "145", "1.45 m is saved as 145 cm");
+    assert.equal(saved?.heightFromMeters, true, "the row stays marked for attention");
+
+    await upsertRecord(db, SCHOOL_A, record("height_m", "Metre Height Learner", { height: "145" }));
+    saved = (await getSchoolRecords(db, SCHOOL_A)).records.find((row) => row.id === "height_m");
+    assert.equal(saved?.height, "145");
+    assert.equal(saved?.heightFromMeters, false, "a height already in cm clears the mark");
+  });
 });
 
 describe("learner section", () => {

@@ -208,6 +208,46 @@ describe("Form 1A image parser problems", () => {
     assert.ok(problems.includes("Date of birth is in the future."));
   });
 
+  it("allows a row with no dates at all", () => {
+    const parsed = parseOne(sampleRow({ dob: "", dow: "" }));
+    assert.equal(parsed.dateOfBirth, "");
+    assert.equal(parsed.dateOfWeighing, "");
+    assert.deepEqual(rowProblems(parsed, getGrades(school), "Baseline"), []);
+    const student = rowToStudent(parsed, school.id, "2026-2027", "Baseline", "img-no-dates");
+    assert.equal(student.dateOfBirth, "");
+    assert.equal(student.dateOfWeighing, "");
+    assert.equal(student.heightFromMeters, false);
+  });
+
+  it("reads a text-only row with no dates and a bare grade number", () => {
+    const rows = parseForm1AFromOcr(
+      [
+        {
+          text: "1 AQUINO, CARL ZJAN R. M 1 0/69 14 110 14.6 W S Primary NO NO YES YES NO NO",
+          x: 0,
+          y: 60,
+          width: 900,
+        },
+      ],
+      school,
+    ).rows;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.name, "AQUINO, CARL ZJAN R");
+    assert.equal(rows[0]!.weight, "14");
+    assert.equal(rows[0]!.height, "110");
+    assert.deepEqual(rowProblems(rows[0]!, getGrades(school), "Baseline"), []);
+  });
+
+  it("converts a height printed in metres and marks it for attention", () => {
+    const row = parseOne(sampleRow({ height: "1.10", bmi: "11.6" }));
+    assert.equal(row.height, "110");
+    assert.equal(row.heightFromMeters, true);
+    assert.equal(rowDerived(row).bmi, "11.57");
+    const student = rowToStudent(row, school.id, "2026-2027", "Baseline", "img-metres");
+    assert.equal(student.height, "110");
+    assert.equal(student.heightFromMeters, true);
+  });
+
   it("keeps a recent lone date as the date of weighing when the birth date is blank", () => {
     const year = new Date().getFullYear() - 1;
     const row = parseOne(sampleRow({ dob: "", dow: `09/01/${year}` }));

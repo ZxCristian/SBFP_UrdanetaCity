@@ -95,6 +95,11 @@ export interface Student {
   dateOfBirth: string; dateOfWeighing: string;
   ageYears: string; ageMonths: string;
   weight: string; height: string; bmi: string;
+  /**
+   * True when a height in metres (1.45) was changed to cm (145). The row keeps
+   * a "needs attention" mark until the Division Office checks the value.
+   */
+  heightFromMeters?: boolean;
   bmiStatus: BMIStatus; hfaStatus: HFAStatus; nutritionalStatus: string;
   classificationOfBeneficiary: "Primary"|"Secondary"|"";
   pregnant: YesNo; hasYoungChildren: YesNo; dewormed: YesNo;

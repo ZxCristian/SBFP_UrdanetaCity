@@ -25,7 +25,7 @@ import {
   type YesNo,
 } from "./sbfp-domain.ts";
 import { parseImportDate } from "./sbfp-import.ts";
-import { learnerProblem } from "./sbfp-validation.ts";
+import { learnerProblem, normalizeHeight } from "./sbfp-validation.ts";
 
 /** One cell or word the OCR engine found, with its place on the picture. */
 export interface OcrTextCell {
@@ -57,6 +57,8 @@ export interface Form1ARow {
   dateOfWeighing: string;
   weight: string;
   height: string;
+  /** True when the picture printed the height in metres and it was changed to cm. */
+  heightFromMeters: boolean;
   /** Printed BMI-A, HFA and beneficiary class, when the picture shows them. */
   bmiStatus: BMIStatus;
   hfaStatus: HFAStatus;
@@ -359,11 +361,16 @@ function isWeight(value: number): boolean {
  * of weighing. The BMI cell is optional and is not kept because the app works
  * it out again.
  */
-function chooseMeasurements(values: number[]): { weight: string; height: string } {
-  let best: { wi: number; hi: number; score: number; height: number } | null = null;
+function chooseMeasurements(values: number[]): {
+  weight: string;
+  height: string;
+  heightFromMeters: boolean;
+} {
+  let best: { wi: number; hi: number; score: number; height: number; fromMeters: boolean } | null = null;
   for (let hi = 0; hi < values.length; hi++) {
     const height = heightInCm(values[hi]!);
     if (height == null) continue;
+    const fromMeters = values[hi]! >= 0.5 && values[hi]! <= 2.5;
     for (let wi = 0; wi < hi; wi++) {
       const weight = values[wi]!;
       if (!isWeight(weight)) continue;
@@ -383,11 +390,15 @@ function chooseMeasurements(values: number[]): { weight: string; height: string 
       }
       // The weight is the plausible number closest before the height.
       score += wi * 4;
-      if (!best || score > best.score) best = { wi, hi, score, height };
+      if (!best || score > best.score) best = { wi, hi, score, height, fromMeters };
     }
   }
   if (best) {
-    return { weight: formatNumber(values[best.wi]!), height: String(best.height) };
+    return {
+      weight: formatNumber(values[best.wi]!),
+      height: String(best.height),
+      heightFromMeters: best.fromMeters,
+    };
   }
 
   // No usable height: keep a weight after a leading month-count age.
@@ -400,7 +411,7 @@ function chooseMeasurements(values: number[]): { weight: string; height: string 
       ? 1
       : 0;
   const weight = values.slice(start).find(isWeight);
-  return { weight: weight == null ? "" : formatNumber(weight), height: "" };
+  return { weight: weight == null ? "" : formatNumber(weight), height: "", heightFromMeters: false };
 }
 
 /** Numbers in a plain text tail (used when the engine did not keep cells). */
@@ -430,7 +441,8 @@ function looksLikeLearnerRow(text: string, dates: DateHit[]): boolean {
   if (!text || text.length < 3 || NON_ROW.test(text)) return false;
   if (dates.length > 0) return true;
   if (GRADE_RE.test(text)) return true;
-  return /\b\d{1,3}\s+\d{1,3}\b/.test(text);
+  // A row with no date still carries the weight and height numbers.
+  return /\b\d{1,3}(?:\.\d+)?\s+\d{1,3}(?:\.\d+)?\b/.test(text);
 }
 
 /** Read the name, sex, grade and section from the part before the first date. */
@@ -484,7 +496,7 @@ function rowFromParts(
   key: string,
   head: { name: string; sex: Sex | ""; gradeLevel: GradeLevel | ""; section: string },
   dates: DateHit[],
-  measurements: { weight: string; height: string },
+  measurements: { weight: string; height: string; heightFromMeters: boolean },
   answers: YesNo[],
   statuses: StatusReading,
 ): Form1ARow {
@@ -499,6 +511,7 @@ function rowFromParts(
     dateOfWeighing: dateValues.dateOfWeighing,
     weight: measurements.weight,
     height: measurements.height,
+    heightFromMeters: measurements.heightFromMeters,
     ...statuses,
     pregnant: answers[0] ?? "",
     hasYoungChildren: answers[1] ?? "",
@@ -781,6 +794,7 @@ export function blankForm1ARow(key: string): Form1ARow {
     dateOfWeighing: "",
     weight: "",
     height: "",
+    heightFromMeters: false,
     bmiStatus: "",
     hfaStatus: "",
     classificationOfBeneficiary: "",
@@ -812,14 +826,13 @@ export function rowProblems(
     problems.push("Grade is missing or not offered by this school.");
   }
   const today = Date.now();
-  // The date of birth is optional. A row without it can still be imported;
-  // Student Records marks the missing date for attention.
+  // Both dates are optional. A row without a date of birth or a date of
+  // weighing can still be imported; Student Records marks the missing date
+  // for attention.
   if (row.dateOfBirth && Date.parse(`${row.dateOfBirth}T00:00:00`) > today) {
     problems.push("Date of birth is in the future.");
   }
-  if (!row.dateOfWeighing) {
-    problems.push("Date of weighing is missing.");
-  } else {
+  if (row.dateOfWeighing) {
     if (Date.parse(`${row.dateOfWeighing}T00:00:00`) > today) {
       problems.push("Date of weighing is in the future.");
     }
@@ -846,7 +859,7 @@ export interface RowDerived {
  */
 export function rowDerived(row: Form1ARow): RowDerived {
   const weight = row.weight.trim();
-  const height = row.height.trim();
+  const height = normalizeHeight(row.height).height;
   const bmi = calcBMI(weight, height);
   // Age comes from the birth date and the date of weighing, not the printed Age cell.
   const age =
@@ -872,6 +885,7 @@ export function rowToStudent(
   id: string,
 ): Student {
   const derived = rowDerived(row);
+  const measuredHeight = normalizeHeight(row.height);
   return {
     id,
     schoolId,
@@ -886,7 +900,8 @@ export function rowToStudent(
     ageYears: derived.ageYears,
     ageMonths: derived.ageMonths,
     weight: row.weight.trim(),
-    height: row.height.trim(),
+    height: measuredHeight.height,
+    heightFromMeters: row.heightFromMeters || measuredHeight.fromMeters,
     bmi: derived.bmi,
     bmiStatus: derived.bmiStatus,
     hfaStatus: derived.hfaStatus,

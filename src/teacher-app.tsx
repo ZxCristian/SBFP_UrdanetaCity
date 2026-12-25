@@ -90,7 +90,7 @@ import {
   lookupPreviousBeneficiary,
 } from "@/lib/sbfp-api";
 import { MIN_PASSWORD_LENGTH } from "@/lib/sbfp-credentials";
-import { learnerProblem } from "@/lib/sbfp-validation";
+import { learnerProblem, normalizeHeight } from "@/lib/sbfp-validation";
 import { formatSchoolYear } from "@/lib/sbfp-years";
 import {
   COL,
@@ -1335,7 +1335,8 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
         next.ageMonths = age.months;
       }
       const weight = key === "weight" ? value : f.weight;
-      const height = key === "height" ? value : f.height;
+      // A height typed in metres (1.18) is read as cm for BMI and the statuses.
+      const height = normalizeHeight(key === "height" ? value : f.height).height;
       // BMI and the automatic WHO statuses start at age 6. Below 6, BMI stays
       // blank and the statuses are chosen by hand or left blank.
       const autoAge = (parseInt(next.ageYears) || 0) >= 6;
@@ -1402,7 +1403,15 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
     setTimeout(() => { savingRef.current = false; }, 400);
     const id = newIdRef.current;
     newIdRef.current = newRecordId();
-    addRecord({ ...form, period, id });
+    // A height typed in metres is saved in cm and marked for attention.
+    const measuredHeight = normalizeHeight(form.height);
+    addRecord({
+      ...form,
+      period,
+      id,
+      height: measuredHeight.height,
+      heightFromMeters: measuredHeight.fromMeters,
+    });
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
     setPeriod(null);
@@ -1553,7 +1562,7 @@ function DataEntry({ school, goRecords }: { school: School; goRecords: () => voi
             <input type="number" step="0.1" min={0.1} max={300} required value={form.weight} onChange={e => set("weight", e.target.value)} placeholder="e.g. 24.5" style={control} />
           </Field>
           <Field text="Height (cm)">
-            <input type="number" step="0.1" min={1} max={250} required value={form.height} onChange={e => set("height", e.target.value)} placeholder="e.g. 118.0" style={control} />
+            <input type="number" step="0.01" min={0.5} max={250} required value={form.height} onChange={e => set("height", e.target.value)} placeholder="e.g. 118.0" style={control} />
           </Field>
           <Field text={`BMI${ageYears >= 6 ? " (auto)" : ""}`}>
             <input

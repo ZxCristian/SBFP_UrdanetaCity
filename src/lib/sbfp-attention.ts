@@ -30,6 +30,7 @@ export type CheckableStudent = Pick<
   | "ageMonths"
   | "weight"
   | "height"
+  | "heightFromMeters"
   | "bmi"
   | "bmiStatus"
   | "hfaStatus"
@@ -157,7 +158,12 @@ export function attentionReasons(student: CheckableStudent): string[] {
   const height = numberFrom(heightText);
   if (!heightText) reasons.push("Height is missing.");
   else if (height == null) reasons.push("Height is not a number.");
-  else if (height < 50 || height > 220) reasons.push(`Height ${heightText} cm looks unusual.`);
+  else if (height >= 0.5 && height <= 2.5) {
+    reasons.push(`Height ${heightText} looks like metres. Edit and save the row to convert it.`);
+  } else if (height < 50 || height > 220) reasons.push(`Height ${heightText} cm looks unusual.`);
+  if (student.heightFromMeters) {
+    reasons.push("Height was converted from metres to cm. Check the value.");
+  }
 
   const bmiText = text(student.bmi);
   const bmi = numberFrom(bmiText);

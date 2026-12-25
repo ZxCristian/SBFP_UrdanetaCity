@@ -32,7 +32,7 @@ import {
   type Student,
   type YesNo,
 } from "./sbfp-domain.ts";
-import { learnerProblem } from "./sbfp-validation.ts";
+import { learnerProblem, normalizeHeight } from "./sbfp-validation.ts";
 
 /** One worksheet cell after the ExcelJS value object has been unwrapped. */
 export type ImportCell = string | number | boolean | Date | null;
@@ -529,7 +529,8 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
     }
 
     const weight = parseMeasure(at(row, "weight"));
-    const height = parseMeasure(at(row, "height"));
+    const measuredHeight = normalizeHeight(parseMeasure(at(row, "height")));
+    const height = measuredHeight.height;
     const problem = learnerProblem({ name, period: "Baseline", weight, height });
     if (problem) errors.push(problem);
 
@@ -588,6 +589,7 @@ export function parseSbfpImport(grid: ImportGrid, school: School): SbfpImportRes
         ageMonths,
         weight,
         height,
+        heightFromMeters: measuredHeight.fromMeters,
         bmi,
         bmiStatus,
         hfaStatus,
