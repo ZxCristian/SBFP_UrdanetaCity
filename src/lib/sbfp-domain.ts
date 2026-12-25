@@ -99,7 +99,15 @@ export interface Student {
   classificationOfBeneficiary: "Primary"|"Secondary"|"";
   pregnant: YesNo; hasYoungChildren: YesNo; dewormed: YesNo;
   parentConsentMilk: YesNo; fourPs: YesNo; sbfpPreviousYears: YesNo;
+  /**
+   * The Division Office's check of a flagged row: "" not checked yet,
+   * "correct" accepted, "not_correct" must be fixed. Absent on new rows.
+   */
+  dataReview?: DataReview;
 }
+
+/** The Division Office's answer to "is this data correct?" for a flagged row. */
+export type DataReview = "" | "correct" | "not_correct";
 
 /** A learner record in the trash, with when and by whom it was removed. */
 export interface TrashedRecord extends Student {

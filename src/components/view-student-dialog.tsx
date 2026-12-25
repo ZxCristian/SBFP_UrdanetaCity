@@ -11,8 +11,9 @@
  * shared confirmation, so a record never disappears on one click.
  */
 import { useEffect, useId, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { attentionReasons } from "@/lib/sbfp-attention";
 import { formatDateMDY, MISSING_BIRTH_DATE_NOTE } from "@/lib/sbfp-domain";
-import type { Student } from "@/lib/sbfp-domain";
+import type { DataReview, Student } from "@/lib/sbfp-domain";
 
 export interface ViewPalette {
   surface: string;
@@ -41,6 +42,12 @@ export interface ViewStudentDialogProps {
   onClose: () => void;
   onEdit: (student: Student) => void;
   onDelete: (student: Student) => void;
+  /** Save the Division Office's correct / not-correct answer for a flagged row. */
+  onReview?: (choice: DataReview) => void;
+  /** True while the answer is being saved. */
+  reviewBusy?: boolean;
+  /** A refusal from the review save, shown inside the dialog. */
+  reviewError?: string;
 }
 
 export function ViewStudentDialog({
@@ -50,14 +57,19 @@ export function ViewStudentDialog({
   onClose,
   onEdit,
   onDelete,
+  onReview,
+  reviewBusy = false,
+  reviewError = "",
 }: ViewStudentDialogProps) {
   const titleId = useId();
   const cardRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  /** The open learner's id: a review change must not move focus back to Close. */
+  const openId = student?.id ?? null;
 
   useEffect(() => {
-    if (!student) return;
+    if (!openId) return;
     openerRef.current = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     const previousOverflow = document.body.style.overflow;
@@ -66,9 +78,12 @@ export function ViewStudentDialog({
       document.body.style.overflow = previousOverflow;
       openerRef.current?.focus?.();
     };
-  }, [student]);
+  }, [openId]);
 
   if (!student) return null;
+
+  const reasons = attentionReasons(student);
+  const choice = student.dataReview ?? "";
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
@@ -276,6 +291,112 @@ export function ViewStudentDialog({
           </div>
         </div>
 
+        {(reasons.length > 0 || choice) && onReview && (
+          <div
+            style={{
+              marginTop: 16,
+              border: `1px solid ${choice === "correct" ? p.accent + "88" : choice === "not_correct" ? p.danger + "88" : p.warning + "88"}`,
+              borderLeft: `3px solid ${choice === "correct" ? p.accent : choice === "not_correct" ? p.danger : p.warning}`,
+              background: choice === "correct" ? `${p.accent}10` : choice === "not_correct" ? `${p.danger}12` : `${p.warning}12`,
+              borderRadius: 8,
+              padding: "11px 13px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ minWidth: 0, flex: "1 1 280px" }}>
+              <div
+                style={{
+                  fontSize: 10,
+                  letterSpacing: "0.12em",
+                  textTransform: "uppercase",
+                  fontWeight: 700,
+                  color: choice === "correct" ? p.accent : choice === "not_correct" ? p.danger : p.warning,
+                }}
+              >
+                {choice === "correct"
+                  ? "Data checked — correct"
+                  : choice === "not_correct"
+                    ? "Data marked not correct"
+                    : "Needs attention"}
+              </div>
+              {reasons.length > 0 && (
+                <div style={{ fontSize: 12, marginTop: 4, lineHeight: 1.5, color: p.sub }}>
+                  {reasons.join(" ")}
+                </div>
+              )}
+              {reviewError && (
+                <div role="alert" style={{ fontSize: 12, marginTop: 6, color: p.danger }}>
+                  {reviewError}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Is the data correct?">
+              <button
+                type="button"
+                aria-disabled={reviewBusy}
+                aria-pressed={choice === "correct"}
+                onClick={() => { if (!reviewBusy) onReview("correct"); }}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: "7px 12px",
+                  borderRadius: 6,
+                  cursor: reviewBusy ? "wait" : "pointer",
+                  opacity: reviewBusy ? 0.6 : 1,
+                  border: `1px solid ${p.accent}${choice === "correct" ? "" : "66"}`,
+                  background: choice === "correct" ? p.accent : "transparent",
+                  color: choice === "correct" ? p.accentText : p.accent,
+                }}
+              >
+                Correct
+              </button>
+              <button
+                type="button"
+                aria-disabled={reviewBusy}
+                aria-pressed={choice === "not_correct"}
+                onClick={() => { if (!reviewBusy) onReview("not_correct"); }}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: "7px 12px",
+                  borderRadius: 6,
+                  cursor: reviewBusy ? "wait" : "pointer",
+                  opacity: reviewBusy ? 0.6 : 1,
+                  border: `1px solid ${p.danger}${choice === "not_correct" ? "" : "66"}`,
+                  background: choice === "not_correct" ? `${p.danger}22` : "transparent",
+                  color: p.danger,
+                }}
+              >
+                Not correct
+              </button>
+              {choice && (
+                <button
+                  type="button"
+                  aria-disabled={reviewBusy}
+                  onClick={() => { if (!reviewBusy) onReview(""); }}
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 500,
+                    padding: "7px 10px",
+                    borderRadius: 6,
+                    cursor: reviewBusy ? "wait" : "pointer",
+                    opacity: reviewBusy ? 0.6 : 1,
+                    border: `1px solid ${p.border}`,
+                    background: "transparent",
+                    color: p.sub,
+                  }}
+                >
+                  Clear check
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] gap-4" style={{ marginTop: 18 }}>
           <div className="flex flex-col gap-4">
             {section(
@@ -285,7 +406,7 @@ export function ViewStudentDialog({
                 {field(sex, "Sex")}
                 {field(student.gradeLevel, "Grade level")}
                 {field(student.section, "Section")}
-                {field(formatDateMDY(student.dateOfBirth), "Date of birth", "", !student.dateOfBirth)}
+                {field(formatDateMDY(student.dateOfBirth), "Date of birth", "", !student.dateOfBirth && choice !== "correct")}
                 {field(formatDateMDY(student.dateOfWeighing), "Date of weighing")}
                 {field(student.sy, "School year")}
                 {field(student.ageYears, "Age — years")}

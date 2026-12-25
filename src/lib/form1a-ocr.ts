@@ -461,14 +461,18 @@ function parseHeadText(
   return { name: cleanName(nameRaw), sex, gradeLevel, section };
 }
 
-/** Two dates are birth then weighing. With one, the year says which it is. */
+/**
+ * Two dates are birth then weighing. With one, a recent year is the weighing
+ * date and an older year is the birth date. The window spans past school years,
+ * so a weighing date read in a later year still stays a weighing date.
+ */
 function assignDates(dates: DateHit[]): { dateOfBirth: string; dateOfWeighing: string } {
   if (dates.length >= 2) {
     return { dateOfBirth: dates[0]!.iso, dateOfWeighing: dates[1]!.iso };
   }
   if (dates.length === 1) {
     const iso = dates[0]!.iso;
-    if (Number(iso.slice(0, 4)) >= new Date().getFullYear()) {
+    if (Number(iso.slice(0, 4)) >= new Date().getFullYear() - 3) {
       return { dateOfBirth: "", dateOfWeighing: iso };
     }
     return { dateOfBirth: iso, dateOfWeighing: "" };

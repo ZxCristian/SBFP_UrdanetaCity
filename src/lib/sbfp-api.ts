@@ -24,7 +24,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
-import type { FeedbackStatus, SchoolFormDetails, Student } from "@/lib/sbfp-shared";
+import type { DataReview, FeedbackStatus, SchoolFormDetails, Student } from "@/lib/sbfp-shared";
 
 /** The `context` shape `authMiddleware` hands a handler, plus the preview token. */
 interface AuthedContext {
@@ -1096,6 +1096,35 @@ export const restoreLearnerRecord = createServerFn({ method: "POST" })
     }
     return { ok: true as const };
   });
+
+/**
+ * Save the Division Office's check of a flagged learner row. Admin-only: the
+ * teacher portal's save path clears the check whenever the data changes.
+ */
+export interface LearnerReviewInput {
+  id: string;
+  choice: DataReview;
+}
+
+export const setLearnerRecordReview = createServerFn({ method: "POST" })
+  .validator((input: LearnerReviewInput) => input)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) =>
+    settle(async () => {
+      const { sql } = await requireAdmin(
+        await sessionEmail(context),
+        "Only the Division Office account can check learner data.",
+      );
+      const { setRecordReview, AccountError } = await import("./sbfp-accounts");
+      const id = typeof data.id === "string" ? data.id.trim() : "";
+      if (!id) throw new AccountError("not_found", "That learner record has no id.");
+      const choice: DataReview =
+        data.choice === "correct" || data.choice === "not_correct" ? data.choice : "";
+      const saved = await setRecordReview(sql, id, choice);
+      if (!saved) throw new AccountError("not_found", "That learner record was not found.");
+      return { id, dataReview: choice };
+    }),
+  );
 
 export interface SummaryExtraInput {
   schoolId?: string;

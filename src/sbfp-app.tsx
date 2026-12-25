@@ -24,6 +24,7 @@ import {
   type LearnerColumn,
   type LearnerSortKey,
 } from "@/lib/records-table";
+import { attentionReasons } from "@/lib/sbfp-attention";
 import { learnerProblem } from "@/lib/sbfp-validation";
 import {
   createSchoolEntry,
@@ -35,6 +36,7 @@ import {
   saveLearnerRecord,
   saveLearnerRecords,
   saveSchoolHeader,
+  setLearnerRecordReview,
   updateSchoolEntry,
 } from "@/lib/sbfp-api";
 import AccountsPanel from "@/components/accounts-panel";
@@ -79,6 +81,7 @@ import {
 } from "@/lib/sbfp-domain";
 import type {
   BMIStatus,
+  DataReview,
   FeedbackCategory,
   FeedbackStatus,
   GradeLevel,
@@ -1568,6 +1571,8 @@ function DataEntry({ students, setStudents, onBulkImported, school, setView, edi
         gradeLevel: form.gradeLevel || original?.gradeLevel || grades[0] || "",
         schoolId: original?.schoolId ?? school.id,
         sy: form.sy || original?.sy || activeSy,
+        // Editing the data needs a fresh check before it can be accepted again.
+        dataReview: "",
       };
       const next = students.some(s => s.id === existingId)
         ? students.map(s => s.id === existingId ? payload : s)
@@ -2063,9 +2068,10 @@ function StatusTh({ label, value, options, onChange, style, color, activeColor }
 }
 
 // ── Student Records ────────────────────────────────────────────────────────────
-function StudentRecords({ students, setStudents, school, setView, onEdit, onAddStudent, activeSy }: {
+function StudentRecords({ students, setStudents, school, setView, onEdit, onAddStudent, activeSy, onSetReview }: {
   students:Student[]; setStudents:(s:Student[])=>void; school:School;
   setView:(v:View)=>void; onEdit:(s:Student)=>void; onAddStudent:()=>void; activeSy:string;
+  onSetReview:(id:string, choice:DataReview)=>Promise<void>;
 }) {
   const t = useT();
   const [period, setPeriod] = useState<Period|"All">("All");
@@ -2137,6 +2143,37 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, onAddS
   const visiblePage = ordered.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
 
   const del = (id: string) => setStudents(students.filter(s => s.id !== id));
+  /** Suspicious values per record, keyed by id, so the table and the review box agree. */
+  const reasonsById = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const s of students) {
+      const reasons = attentionReasons(s);
+      if (reasons.length > 0) map.set(s.id, reasons);
+    }
+    return map;
+  }, [students]);
+  /** Flagged rows the Division Office has not accepted as correct yet. */
+  const attentionRows = useMemo(
+    () => ordered.filter(s => (s.dataReview ?? "") !== "correct" && (reasonsById.get(s.id)?.length ?? 0) > 0),
+    [ordered, reasonsById],
+  );
+  const attentionIds = useMemo(() => new Set(attentionRows.map(s => s.id)), [attentionRows]);
+  const [reviewPending, setReviewPending] = useState("");
+  const [reviewError, setReviewError] = useState("");
+  const setReview = async (s: Student, choice: DataReview) => {
+    if (reviewPending) return;
+    setReviewError("");
+    setReviewPending(s.id);
+    try {
+      await onSetReview(s.id, choice);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : "The data check could not be saved. Try again.");
+    } finally {
+      setReviewPending("");
+    }
+  };
+  /** The open dialog reads the latest copy, so a new check shows at once. */
+  const viewingStudent = viewing ? students.find(s => s.id === viewing.id) ?? viewing : null;
   const th: CSSProperties = {
     color: t.sub, borderRight: `1px solid ${t.border}`, borderBottom: `1px solid ${t.border}`,
     background: t.surfaceDeep, verticalAlign: "middle",
@@ -2240,6 +2277,85 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, onAddS
           records
         </label>
       </div>
+      {attentionRows.length > 0 && (
+        <div
+          style={{
+            border: `1px solid ${t.warning}55`,
+            borderLeft: `3px solid ${t.warning}`,
+            background: t.surface,
+            padding: "10px 12px",
+            borderRadius: 4,
+          }}
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
+            <span className="text-[10px] tracking-widest uppercase font-semibold" style={{ color: t.warning }}>
+              Needs attention · {attentionRows.length}
+            </span>
+            <span className="text-[10px]" style={{ color: t.dim }}>
+              Check the flagged data. Choose Correct to accept it, or Not correct to keep it flagged.
+            </span>
+          </div>
+          <ul className="flex flex-col" style={{ maxHeight: 220, overflowY: "auto" }} aria-label="Learners whose data needs attention">
+            {attentionRows.map(s => {
+              const reasons = reasonsById.get(s.id) ?? [];
+              const markedNotCorrect = s.dataReview === "not_correct";
+              const busy = reviewPending !== "";
+              return (
+                <li key={s.id} className="flex items-start justify-between gap-2 flex-wrap py-1.5" style={{ borderTop: `1px solid ${t.surfaceDeep}` }}>
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setViewing(s)}
+                      className="text-xs font-semibold text-left cursor-pointer"
+                      style={{ color: t.text, background: "transparent", border: 0, padding: 0 }}
+                    >
+                      {s.name || "Unnamed learner"}
+                    </button>
+                    <span className="text-[10px] ml-1.5" style={{ color: t.dim }}>
+                      {[s.gradeLevel, s.section, s.period].filter(Boolean).join(" · ")}
+                    </span>
+                    <div className="text-[10px]" style={{ color: markedNotCorrect ? t.danger : t.warning }}>
+                      {markedNotCorrect ? "Marked not correct. " : ""}{reasons.join(" ")}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void setReview(s, "correct")}
+                      className="px-2.5 py-1 text-[10px] font-semibold rounded-sm border"
+                      style={{
+                        borderColor: t.accent + "60",
+                        background: t.accentBg,
+                        color: t.accent,
+                        opacity: busy ? 0.6 : 1,
+                        cursor: busy ? "wait" : "pointer",
+                      }}
+                    >
+                      Correct
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={markedNotCorrect}
+                      onClick={() => void setReview(s, "not_correct")}
+                      className="px-2.5 py-1 text-[10px] font-semibold rounded-sm border"
+                      style={markedNotCorrect
+                        ? { borderColor: t.danger, background: `${t.danger}22`, color: t.danger, opacity: busy ? 0.6 : 1, cursor: busy ? "wait" : "pointer" }
+                        : { borderColor: t.danger + "55", background: "transparent", color: t.danger, opacity: busy ? 0.6 : 1, cursor: busy ? "wait" : "pointer" }}
+                    >
+                      Not correct
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {reviewError && (
+            <p role="alert" className="text-[10px] mt-1.5" style={{ color: t.danger }}>{reviewError}</p>
+          )}
+        </div>
+      )}
       <p className="text-[10px] md:hidden -mb-2" style={{ color: t.sub }}>
         Swipe the table sideways to see every column →
       </p>
@@ -2279,17 +2395,25 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, onAddS
             {visiblePage.map((s, idx) => {
               const prev = visiblePage[idx - 1];
               const gradeBreak = !sort && prev && prev.gradeLevel !== s.gradeLevel;
+              const reasons = reasonsById.get(s.id) ?? [];
+              const flagged = attentionIds.has(s.id);
+              const markedNotCorrect = s.dataReview === "not_correct";
+              const checkedCorrect = !flagged && reasons.length > 0 && s.dataReview === "correct";
+              const baseBg = flagged
+                ? (markedNotCorrect ? `${t.danger}14` : `${t.warning}14`)
+                : gradeBreak ? t.surfaceDeep : "transparent";
+              const dobAttention = !s.dateOfBirth && s.dataReview !== "correct";
               return (
                 <tr key={s.id} className="group"
                   onClick={() => setViewing(s)}
                   title="Click to view this student"
                   style={{
                     borderBottom: `1px solid ${t.surfaceDeep}`,
-                    background: gradeBreak ? t.surfaceDeep : "transparent",
+                    background: baseBg,
                     cursor: "pointer",
                   }}
                   onMouseEnter={e => (e.currentTarget.style.background = t.hover)}
-                  onMouseLeave={e => (e.currentTarget.style.background = gradeBreak ? t.surfaceDeep : "transparent")}>
+                  onMouseLeave={e => (e.currentTarget.style.background = baseBg)}>
                   {td(safePage * rowsPerPage + idx + 1, { mono: true, color: t.dim })}
                   <td className="px-1.5 py-2 text-left font-medium" style={{ color: t.text, borderRight: `1px solid ${t.surfaceDeep}`, whiteSpace: "normal", overflowWrap: "anywhere" }}>
                     <button
@@ -2301,20 +2425,38 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, onAddS
                     >
                       {s.name || "—"}
                     </button>
+                    {flagged && (
+                      <div
+                        className="text-[8px] font-semibold mt-0.5"
+                        title={reasons.join(" ")}
+                        style={{ color: markedNotCorrect ? t.danger : t.warning }}
+                      >
+                        {markedNotCorrect ? "Not correct" : "Needs attention"}
+                      </div>
+                    )}
+                    {checkedCorrect && (
+                      <div
+                        className="text-[8px] font-semibold mt-0.5"
+                        title={`Data checked — correct. ${reasons.join(" ")}`}
+                        style={{ color: t.accent }}
+                      >
+                        ✓ Data correct
+                      </div>
+                    )}
                   </td>
                   {td(s.sex)}
                   {td(s.gradeLevel)}
                   <td
                     className="px-1 py-2 text-center"
-                    title={s.dateOfBirth ? undefined : MISSING_BIRTH_DATE_NOTE}
+                    title={dobAttention ? MISSING_BIRTH_DATE_NOTE : undefined}
                     style={{
                       fontFamily: "'JetBrains Mono',monospace",
-                      color: s.dateOfBirth ? t.sub : t.warning,
+                      color: dobAttention ? t.warning : t.sub,
                       borderRight: `1px solid ${t.surfaceDeep}`,
                       whiteSpace: "nowrap",
                       overflowWrap: "anywhere",
-                      background: s.dateOfBirth ? undefined : `${t.warning}1f`,
-                      fontWeight: s.dateOfBirth ? undefined : 600,
+                      background: dobAttention ? `${t.warning}1f` : undefined,
+                      fontWeight: dobAttention ? 600 : undefined,
                     }}
                   >
                     {s.dateOfBirth ? formatDateMDY(s.dateOfBirth) : "—"}
@@ -2370,7 +2512,7 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, onAddS
       )}
 
       <ViewStudentDialog
-        student={viewing}
+        student={viewingStudent}
         schoolName={school.name}
         palette={{
           surface: t.surface,
@@ -2391,6 +2533,9 @@ function StudentRecords({ students, setStudents, school, setView, onEdit, onAddS
         onClose={() => setViewing(null)}
         onEdit={s => { setViewing(null); onEdit(s); setView("entry"); }}
         onDelete={s => { setViewing(null); setPendingDelete(s); }}
+        onReview={choice => { if (viewingStudent) void setReview(viewingStudent, choice); }}
+        reviewBusy={reviewPending !== ""}
+        reviewError={reviewError}
       />
 
       <ConfirmDialog
@@ -3285,6 +3430,11 @@ export default function App() {
           {view==="dashboard" && selectedSchool && <Dashboard students={schoolStudents} school={selectedSchool} activeSy={teacherData.activeSy} />}
           {view==="records" && selectedSchool && <StudentRecords students={schoolStudents}
             setStudents={ss => saveStudents([...allStudents.filter(s=>s.schoolId!==selectedSchool.id),...ss])}
+            onSetReview={async (id, choice) => {
+              const result = await setLearnerRecordReview({ data: { id, choice } });
+              if (!result.ok) throw new Error(result.message);
+              setStudents(previous => previous.map(row => row.id === id ? { ...row, dataReview: choice } : row));
+            }}
             school={selectedSchool} setView={setView} onEdit={handleEdit}
             onAddStudent={() => { setEditingStudent(null); setView("entry"); }}
             activeSy={teacherData.activeSy} />}

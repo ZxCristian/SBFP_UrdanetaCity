@@ -207,6 +207,20 @@ describe("Form 1A image parser problems", () => {
     const problems = rowProblems(row, getGrades(school), "Baseline");
     assert.ok(problems.includes("Date of birth is in the future."));
   });
+
+  it("keeps a recent lone date as the date of weighing when the birth date is blank", () => {
+    const year = new Date().getFullYear() - 1;
+    const row = parseOne(sampleRow({ dob: "", dow: `09/01/${year}` }));
+    assert.equal(row.dateOfBirth, "");
+    assert.equal(row.dateOfWeighing, `${year}-09-01`);
+    assert.deepEqual(rowProblems(row, getGrades(school), "Baseline"), []);
+  });
+
+  it("keeps an old lone date as the date of birth", () => {
+    const row = parseOne(sampleRow({ dob: "02/24/2021", dow: "" }));
+    assert.equal(row.dateOfBirth, "2021-02-24");
+    assert.equal(row.dateOfWeighing, "");
+  });
 });
 
 describe("Form 1A image parser age", () => {

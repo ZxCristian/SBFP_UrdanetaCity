@@ -51,6 +51,7 @@ import {
   restoreRecord,
   saveSchoolProfile,
   saveSummaryExtra,
+  setRecordReview,
   teacherLoginState,
   updateAccount,
   updateFeedback,
@@ -653,6 +654,23 @@ describe("editing a learner record", () => {
     assert.equal(rows[0].section, "Rizal");
     assert.equal(rows[0].weight, "25.1");
     assert.equal(rows[0].bmi_status, "Wasted");
+  });
+
+  it("keeps a data-check choice until the record is edited again", async () => {
+    await upsertRecord(db, SCHOOL_A, record("review_one", "Reviewed Learner"));
+    assert.equal(await setRecordReview(db, "review_one", "correct"), true);
+    let saved = (await getSchoolRecords(db, SCHOOL_A)).records.find((row) => row.id === "review_one");
+    assert.equal(saved?.dataReview, "correct");
+
+    assert.equal(await setRecordReview(db, "review_one", "not_correct"), true);
+    saved = (await getSchoolRecords(db, SCHOOL_A)).records.find((row) => row.id === "review_one");
+    assert.equal(saved?.dataReview, "not_correct");
+
+    await upsertRecord(db, SCHOOL_A, record("review_one", "Reviewed Learner", { weight: "23" }));
+    saved = (await getSchoolRecords(db, SCHOOL_A)).records.find((row) => row.id === "review_one");
+    assert.equal(saved?.dataReview, "", "editing the data clears the old check");
+
+    assert.equal(await setRecordReview(db, "missing_record", "correct"), false);
   });
 });
 
