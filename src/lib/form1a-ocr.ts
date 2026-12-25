@@ -315,8 +315,9 @@ function parseNumericCell(text: string): number | null {
   let cleaned = text.trim().replace(/^[|:;]+|[|:;]+$/g, "");
   cleaned = cleaned.replace(/[.,]+$/g, "");
   if (!cleaned) return null;
-  // A lone letter or digit ("O", "S", "0", "5") is a status code, not a measure.
-  if (/^[A-Za-z0-9]$/.test(cleaned)) return null;
+  // A lone letter or digit ("O", "S", "0", "5") is a status code, not a measure,
+  // except "1": a height of 1 is 1 metre.
+  if (/^[A-Za-z0-9]$/.test(cleaned) && cleaned !== "1") return null;
   const match = cleaned.match(
     /^([0-9OoQIlSsBcC|]+(?:[.,][0-9OoQIlSsBcC|]+)?)(.*)$/,
   );

@@ -333,7 +333,7 @@ describe("Form 1A image parser age", () => {
     assert.equal(row.classificationOfBeneficiary, "Secondary");
   });
 
-  it("keeps the weight when the age is read as 9,5 and the printed height is missed", () => {
+  it("keeps the weight when the age is read as 9,5 and the height cell is missing", () => {
     const row = parseOne(
       sampleRow({
         no: "59",
@@ -344,7 +344,7 @@ describe("Form 1A image parser age", () => {
         dow: "12/02/2026",
         age: "9,5",
         weight: "20.5",
-        height: "1",
+        height: "",
         bmi: "14.2",
         bmiCode: "N",
         hfaCode: "S",
@@ -358,6 +358,33 @@ describe("Form 1A image parser age", () => {
         "Enter the learner's height in centimetres.",
       ),
     );
+  });
+
+  it("reads a height printed as 1 as 1 metre and changes it to 100 cm", () => {
+    const row = parseOne(
+      sampleRow({
+        no: "59",
+        name: "PEREZ, ROWEL JR. F",
+        sex: "M",
+        grade: "Grade 4",
+        dob: "06/14/2017",
+        dow: "12/02/2026",
+        age: "9 , 5",
+        weight: "20.5",
+        height: "1",
+        bmi: "14.2",
+        bmiCode: "N",
+        hfaCode: "S",
+        classification: "Secondary",
+      }),
+    );
+    assert.equal(row.weight, "20.5");
+    assert.equal(row.height, "100");
+    assert.equal(row.heightFromMeters, true);
+    assert.deepEqual(rowProblems(row, getGrades(school), "Baseline"), []);
+    const student = rowToStudent(row, school.id, "2026-2027", "Baseline", "img-1m");
+    assert.equal(student.height, "100");
+    assert.equal(student.heightFromMeters, true);
   });
 });
 
@@ -471,5 +498,17 @@ describe("Form 1A image parser merged cells", () => {
     });
     assert.equal(row.weight, "20.5");
     assert.equal(row.height, "120");
+  });
+
+  it("reads a text-only row whose height is printed as 1", () => {
+    const row = parseOne({
+      text: "59 PEREZ, ROWEL JR. F M Grade 4 06/14/2017 12/02/2026 9 , 5 20.5 1 14.2 Normal Stunted Secondary NO NO YES YES NO NO",
+      x: 0,
+      y: 60,
+      width: 900,
+    });
+    assert.equal(row.weight, "20.5");
+    assert.equal(row.height, "100");
+    assert.equal(row.heightFromMeters, true);
   });
 });
