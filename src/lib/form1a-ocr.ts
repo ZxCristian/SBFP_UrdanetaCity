@@ -338,6 +338,42 @@ function isAgeCell(text: string): boolean {
   );
 }
 
+/** Age in whole years and months worked out from the two printed dates. */
+function ageFromDates(dates: DateHit[]): { years: number; months: number } | null {
+  const { dateOfBirth, dateOfWeighing } = assignDates(dates);
+  if (!dateOfBirth || !dateOfWeighing) return null;
+  const age = computeAge(dateOfBirth, dateOfWeighing);
+  if (age.years === "") return null;
+  return { years: Number(age.years), months: Number(age.months) };
+}
+
+const LEADING_AGE = /^([0-9OoQIlSsBcC]{1,2})\s*([.,])\s*([0-9OoQIlSsBcC]{1,2})(?=\s|$)/;
+
+/**
+ * Drop the printed Age cell at the start of the measurements text, like
+ * "9 , 5" or "9,5". The form prints the weight with a dot ("20.5"), so a dot
+ * between two numbers is only the age when it agrees with the two dates.
+ * Older forms ("6y5", "0/69") are already skipped by isAgeCell.
+ */
+function stripLeadingAge(text: string, dates: DateHit[]): string {
+  const trimmed = text.trimStart();
+  const age = trimmed.match(LEADING_AGE);
+  if (!age) return text;
+  if (age[2] === ".") {
+    const years = Number(ocrDigits(age[1]!));
+    const months = Number(ocrDigits(age[3]!));
+    const expected = ageFromDates(dates);
+    if (
+      months > 11 ||
+      (expected &&
+        (Math.abs(years - expected.years) > 1 || Math.abs(months - expected.months) > 1))
+    ) {
+      return text;
+    }
+  }
+  return trimmed.slice(age[0].length).trimStart();
+}
+
 function formatNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
 }
@@ -543,7 +579,7 @@ function parseRowText(text: string, key: string, school: School): Form1ARow {
         ? sexHit.index! + sexHit[0].length
         : 0);
   const tail = text.slice(measureStart);
-  const numbers = numbersInText(tail.split(STATUS_WORD)[0]!);
+  const numbers = numbersInText(stripLeadingAge(tail, dates).split(STATUS_WORD)[0]!);
   const measurements = chooseMeasurements(numbers);
   const answers = parseAnswers(tail);
   return rowFromParts(key, parsedHead, dates, measurements, answers, parseStatusReading(tail));
@@ -615,18 +651,21 @@ function parseRowFromCells(
   let statusStart = afterDate.length;
   for (let i = 0; i < afterDate.length; i++) {
     const cell = afterDate[i]!;
-    if (isAgeCell(cell.text)) continue;
-    if (statusCodeOf(cell.text)) {
+    // The first cell after the dates is the Age column: "9 , 5" or "60".
+    const cellText = i === 0 ? stripLeadingAge(cell.text, dates) : cell.text;
+    if (!cellText) continue;
+    if (isAgeCell(cellText)) continue;
+    if (statusCodeOf(cellText)) {
       statusStart = i;
       break;
     }
-    const value = parseNumericCell(cell.text);
+    const value = parseNumericCell(cellText);
     if (value != null) {
       values.push(value);
       continue;
     }
     // A merged number cell ("18 112" or "0/69 14") yields its numbers.
-    const tokens = cell.text
+    const tokens = cellText
       .split(/\s+/)
       .filter((part) => !isAgeCell(part))
       .map(parseNumericCell);
@@ -646,7 +685,9 @@ function parseRowFromCells(
   let measurements = chooseMeasurements(values);
   if (!measurements.weight || !measurements.height) {
     // A row whose tail is one merged cell still has its numbers in the text.
-    const fromText = chooseMeasurements(numbersInText(tailText.split(STATUS_WORD)[0]!));
+    const fromText = chooseMeasurements(
+      numbersInText(stripLeadingAge(tailText, dates).split(STATUS_WORD)[0]!),
+    );
     if (fromText.weight && fromText.height) measurements = fromText;
   }
   return rowFromParts(

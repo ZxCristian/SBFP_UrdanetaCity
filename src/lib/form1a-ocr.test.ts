@@ -305,6 +305,60 @@ describe("Form 1A image parser age", () => {
       assert.deepEqual([age.ageYears, age.ageMonths], ["", ""]);
     }
   });
+
+  it("skips an age printed as 9 , 5 and keeps the weight", () => {
+    // Row 59 of the Form 1A picture: age "9 , 5", weight 20.5, height 1.20 m.
+    const row = parseOne(
+      sampleRow({
+        no: "59",
+        name: "PEREZ, ROWEL JR. F",
+        sex: "M",
+        grade: "Grade 4",
+        dob: "06/14/2017",
+        dow: "12/02/2026",
+        age: "9 , 5",
+        weight: "20.5",
+        height: "1.20",
+        bmi: "14.2",
+        bmiCode: "N",
+        hfaCode: "S",
+        classification: "Secondary",
+      }),
+    );
+    assert.equal(row.weight, "20.5");
+    assert.equal(row.height, "120");
+    assert.equal(row.heightFromMeters, true);
+    assert.equal(row.bmiStatus, "Normal");
+    assert.equal(row.hfaStatus, "Stunted");
+    assert.equal(row.classificationOfBeneficiary, "Secondary");
+  });
+
+  it("keeps the weight when the age is read as 9,5 and the printed height is missed", () => {
+    const row = parseOne(
+      sampleRow({
+        no: "59",
+        name: "PEREZ, ROWEL JR. F",
+        sex: "M",
+        grade: "Grade 4",
+        dob: "06/14/2017",
+        dow: "12/02/2026",
+        age: "9,5",
+        weight: "20.5",
+        height: "1",
+        bmi: "14.2",
+        bmiCode: "N",
+        hfaCode: "S",
+        classification: "Secondary",
+      }),
+    );
+    assert.equal(row.weight, "20.5");
+    assert.equal(row.height, "");
+    assert.ok(
+      rowProblems(row, getGrades(school), "Baseline").includes(
+        "Enter the learner's height in centimetres.",
+      ),
+    );
+  });
 });
 
 describe("Form 1A image parser merged cells", () => {
@@ -390,5 +444,32 @@ describe("Form 1A image parser merged cells", () => {
     assert.equal(row.bmiStatus, "Wasted");
     assert.equal(row.hfaStatus, "Stunted");
     assert.equal(row.classificationOfBeneficiary, "Primary");
+  });
+
+  it("reads a text-only row whose age is printed as 9 , 5", () => {
+    const row = parseOne({
+      text: "59 PEREZ, ROWEL JR. F M Grade 4 06/14/2017 12/02/2026 9 , 5 20.5 1.20 14.2 N S Secondary NO NO YES YES NO NO",
+      x: 0,
+      y: 60,
+      width: 900,
+    });
+    assert.equal(row.name, "PEREZ, ROWEL JR. F");
+    assert.equal(row.weight, "20.5");
+    assert.equal(row.height, "120");
+    assert.equal(row.heightFromMeters, true);
+    assert.equal(row.bmiStatus, "Normal");
+    assert.equal(row.hfaStatus, "Stunted");
+    assert.equal(row.classificationOfBeneficiary, "Secondary");
+  });
+
+  it("reads a text-only row whose age is read as 9.5", () => {
+    const row = parseOne({
+      text: "59 PEREZ, ROWEL JR. F M Grade 4 06/14/2017 12/02/2026 9.5 20.5 1.20 14.2 Normal Stunted Secondary NO NO YES YES NO NO",
+      x: 0,
+      y: 60,
+      width: 900,
+    });
+    assert.equal(row.weight, "20.5");
+    assert.equal(row.height, "120");
   });
 });
